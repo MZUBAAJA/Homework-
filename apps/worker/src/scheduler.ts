@@ -16,10 +16,15 @@ export interface WeeklyScheduleRule {
   lastRunAt?: number;
 }
 
+export const MAX_SCHEDULES_PER_USER = 5;
+
 export class WeeklyScheduleManager {
   private readonly rules = new Map<string, WeeklyScheduleRule>();
 
   createRule(input: Omit<WeeklyScheduleRule, "id">): WeeklyScheduleRule {
+    if (this.listUserRules(input.userId).length >= MAX_SCHEDULES_PER_USER) {
+      throw new Error(`Maximum ${MAX_SCHEDULES_PER_USER} weekly schedules allowed per user.`);
+    }
     if (!Number.isInteger(input.dayOfWeek) || input.dayOfWeek < 0 || input.dayOfWeek > 6) {
       throw new Error("dayOfWeek must be 0..6.");
     }

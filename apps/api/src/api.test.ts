@@ -5,7 +5,7 @@ import { BillingManager } from "./billing.js";
 import { createApiServer } from "./server.js";
 import { BookmarkletStore } from "./bookmarklet.js";
 import { buildStudentOAuthUrl } from "./oauthProviders.js";
-import { issueCsrfToken, SessionSigner, validateHomeworkUrl, verifyCsrf } from "./security.js";
+import { issueCsrfToken, isPrivateIp, SessionSigner, validateHomeworkUrl, verifyCsrf } from "./security.js";
 import { CredentialVault } from "./vault.js";
 
 describe("CredentialVault", () => {
@@ -78,6 +78,10 @@ describe("Zero-Trust Security & Student OAuth", () => {
     expect(validateHomeworkUrl("http://127.0.0.1:8080/admin").ok).toBe(false);
     expect(validateHomeworkUrl("file:///etc/passwd").ok).toBe(false);
     expect(validateHomeworkUrl("https://www.sparxmaths.uk/student").ok).toBe(true);
+    expect(isPrivateIp("10.0.0.5")).toBe(true);
+    expect(isPrivateIp("169.254.169.254")).toBe(true);
+    expect(isPrivateIp("::1")).toBe(true);
+    expect(isPrivateIp("8.8.8.8")).toBe(false);
   });
 
   it("builds Google and Microsoft student OAuth URLs", () => {

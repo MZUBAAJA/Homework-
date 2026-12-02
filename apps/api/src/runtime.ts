@@ -52,6 +52,27 @@ export interface AppRuntime {
   startSchedulerLoop: () => NodeJS.Timeout;
 }
 
+export class BrowserSemaphore {
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+
+  constructor(private readonly maxConcurrent = 2) {}
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active >= this.maxConcurrent) {
+      await new Promise<void>((resolve) => this.waiters.push(resolve));
+    }
+    this.active++;
+    try {
+      return await fn();
+    } finally {
+      this.active--;
+      const next = this.waiters.shift();
+      if (next) next();
+    }
+  }
+}
+
 export function createAppRuntime(overrides?: {
   sessionSecret?: string;
   credentialKey?: string;
@@ -83,47 +104,52 @@ export function createAppRuntime(overrides?: {
   const accountStore = new EncryptedAccountStore(vault);
   const scheduleManager = new WeeklyScheduleManager();
 
-  const executeWebJob = async (job: WebHomeworkJob) => {
-    const bridge = new PlaywrightPlatformBridge();
-    const resolvedPlatform = (
-      job.platform === "auto" ? detectPlatformFromUrl(job.homeworkUrl) ?? "maths" : job.platform
-    ) as PlatformId;
-    try {
-      await bridge.launch(process.env.HEADLESS !== "false");
-      await bridge.navigate(job.homeworkUrl);
-      const questions = await bridge.extractQuestions();
-      await runUrlHomeworkJob(
-        {
-          jobId: job.jobId,
-          homeworkUrl: job.homeworkUrl,
+  const maxBrowsers = Math.max(1, Number(process.env.MAX_CONCURRENT_BROWSERS ?? 2));
+  const browserSemaphore = new BrowserSemaphore(maxBrowsers);
+
+  const executeWebJob = async (job: WebHomeworkJob) =>
+    browserSemaphore.run(async () => {
+      const bridge = new PlaywrightPlatformBridge();
+      const resolvedPlatform = (
+        job.platform === "auto" ? detectPlatformFromUrl(job.homeworkUrl) ?? "maths" : job.platform
+      ) as PlatformId;
+      try {
+        await bridge.launch(process.env.HEADLESS !== "false");
+        await bridge.navigate(job.homeworkUrl);
+        const questions = await bridge.extractQuestions();
+        await runUrlHomeworkJob(
+          {
+            jobId: job.jobId,
+            homeworkUrl: job.homeworkUrl,
+            platform: resolvedPlatform,
+            pacingMode: job.pacingMode,
+            targetDurationMinutes: job.targetDurationMinutes,
+            questions
+          },
+          { solver, browser: bridge }
+        );
+        perfStore.recordAttempt({
+          id: job.jobId,
+          userId: job.userId,
           platform: resolvedPlatform,
-          pacingMode: job.pacingMode,
-          targetDurationMinutes: job.targetDurationMinutes,
-          questions
-        },
-        { solver, browser: bridge }
-      );
-      perfStore.recordAttempt({
-        id: job.jobId,
-        userId: job.userId,
-        platform: resolvedPlatform,
-        subject: resolvedPlatform,
-        topic: `${resolvedPlatform} homework`,
-        questionPrompt: questions[0]?.prompt ?? "Completed session",
-        correctOnFirstTry: true,
-        neededCorrection: job.pacingMode === "interval",
-        timestamp: Date.now()
-      });
-    } finally {
-      await bridge.close();
-    }
-  };
+          subject: resolvedPlatform,
+          topic: `${resolvedPlatform} homework`,
+          questionPrompt: questions[0]?.prompt ?? "Completed session",
+          correctOnFirstTry: true,
+          neededCorrection: job.pacingMode === "interval",
+          timestamp: Date.now()
+        });
+      } finally {
+        await bridge.close();
+      }
+    });
 
   const startSchedulerLoop = () =>
     setInterval(() => {
       if (!appConfig.weeklyScheduleEnabled) return;
       const due = scheduleManager.getDueRules();
       for (const rule of due) {
+        if (!billing.hasAccess(rule.userId).allowed) continue; // Enforce active premium/trial on scheduled jobs
         scheduleManager.markExecuted(rule.id);
         const url = rule.homeworkUrl ?? PLATFORM_BRIDGE_CONFIGS[rule.platform].loginUrl;
         void executeWebJob({

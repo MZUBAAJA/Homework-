@@ -14,6 +14,7 @@ export interface QueuedHomeworkJob {
   school?: string;
   username?: string;
   password?: string;
+  bookmarkletCode?: string;
   homeworkUrl?: string;
   authMode: AuthMode;
   loginType?: LoginType;
@@ -29,6 +30,7 @@ export interface EnqueueJobInput {
   school?: string;
   username?: string;
   password?: string;
+  bookmarkletCode?: string;
   homeworkUrl?: string;
   authMode: AuthMode;
   loginType?: LoginType;
@@ -67,6 +69,7 @@ export class QueueManager {
       school: input.school,
       username: input.username,
       password: input.password,
+      bookmarkletCode: input.bookmarkletCode,
       homeworkUrl: input.homeworkUrl,
       authMode: input.authMode,
       loginType: input.loginType,

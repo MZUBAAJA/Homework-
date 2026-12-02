@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import {
   ActionRowBuilder,
   Client,
@@ -101,7 +102,14 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
     const unifiedId = `discord:${job.discordUserId}`;
     try {
       await bridge.launch(process.env.HEADLESS !== "false");
-      if (job.authMode === "credentials" && job.username && job.password) {
+      if (job.authMode === "bookmarklet" && job.bookmarkletCode) {
+        const captured = bookmarkletStore.consumeDecryptedPayload(job.bookmarkletCode, unifiedId);
+        if (!captured) {
+          await sendDm(job.discordUserId, `[${job.platform}] Bookmarklet session not captured or expired.`);
+          return;
+        }
+        await bridge.restoreBookmarkletSession(captured);
+      } else if (job.authMode === "credentials" && job.username && job.password) {
         const loginRes = await bridge.loginWithCredentials({
           platform: job.platform,
           schoolName: job.school,
@@ -507,7 +515,11 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
   return client;
 }
 
-// Allow standalone execution if DISCORD_TOKEN is set and this file is invoked directly
-if (process.argv[1]?.endsWith("index.ts") && process.env.DISCORD_TOKEN) {
+// Allow standalone execution ONLY when this exact file is the entrypoint
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href &&
+  process.env.DISCORD_TOKEN
+) {
   startDiscordBot(process.env.DISCORD_TOKEN);
 }

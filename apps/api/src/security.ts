@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import type http from "node:http";
+import net from "node:net";
 
 export interface SessionPayload {
   userId: string;
@@ -112,4 +114,50 @@ export function validateHomeworkUrl(rawUrl: string): { ok: true; url: URL } | { 
     return { ok: false, error: "Private or local network URLs are blocked." };
   }
   return { ok: true, url: parsed };
+}
+
+export function isPrivateIp(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split(".").map(Number);
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    const lower = ip.toLowerCase();
+    return (
+      lower === "::1" ||
+      lower === "::" ||
+      lower.startsWith("fc") ||
+      lower.startsWith("fd") ||
+      lower.startsWith("fe80:")
+    );
+  }
+  return true;
+}
+
+/**
+ * DNS-resolved SSRF guard: resolves hostname and rejects private/loopback/link-local IPs.
+ */
+export async function validateHomeworkUrlAsync(
+  rawUrl: string
+): Promise<{ ok: true; url: URL } | { ok: false; error: string }> {
+  const basic = validateHomeworkUrl(rawUrl);
+  if (!basic.ok) return basic;
+  if (net.isIP(basic.url.hostname)) {
+    return isPrivateIp(basic.url.hostname)
+      ? { ok: false, error: "Private IP targets are blocked." }
+      : basic;
+  }
+  try {
+    const records = await dns.lookup(basic.url.hostname, { all: true });
+    if (records.some((r) => isPrivateIp(r.address))) {
+      return { ok: false, error: "Target hostname resolves to a private network IP." };
+    }
+    return basic;
+  } catch {
+    return { ok: false, error: "Could not resolve target hostname." };
+  }
 }
