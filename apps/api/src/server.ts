@@ -563,6 +563,7 @@ export function createApiServer(
         if (deps?.onTrialGranted) {
           await deps.onTrialGranted(discordUser.id, result.trial.expiresAt);
         }
+        await runtime.persistAll().catch(() => undefined);
 
         const token = signer.sign({
           userId: unifiedUserId,

@@ -172,8 +172,10 @@ export function createAppRuntime(overrides?: {
     }, 30_000);
 
   const initPersistence = async () => {
-    const savedKeys = await db.getState<ReturnType<KeyPool["exportSnapshot"]>>("keyPool");
-    if (savedKeys) keyPool.loadSnapshot(savedKeys);
+    const encKeys = await db.getState<string>("keyPoolEnc");
+    if (encKeys) {
+      keyPool.loadSnapshot(JSON.parse(vault.decrypt(encKeys, "runtime|keyPool")));
+    }
 
     const savedAccounts = await db.getState<ReturnType<EncryptedAccountStore["exportState"]>>("accounts");
     if (savedAccounts) accountStore.loadState(savedAccounts);
@@ -181,8 +183,10 @@ export function createAppRuntime(overrides?: {
     const savedTrials = await db.getState<ReturnType<FreeTrialManager["exportState"]>>("trials");
     if (savedTrials) trialManager.loadState(savedTrials);
 
-    const savedBilling = await db.getState<ReturnType<BillingManager["exportState"]>>("billing");
-    if (savedBilling) billing.loadState(savedBilling);
+    const encBilling = await db.getState<string>("billingEnc");
+    if (encBilling) {
+      billing.loadState(JSON.parse(vault.decrypt(encBilling, "runtime|billing")));
+    }
 
     const savedCards = await db.getState<ReturnType<FlashcardManager["exportState"]>>("flashcards");
     if (savedCards) flashcardManager.loadState(savedCards);
@@ -192,10 +196,10 @@ export function createAppRuntime(overrides?: {
   };
 
   const persistAll = async () => {
-    await db.setState("keyPool", keyPool.exportSnapshot());
+    await db.setState("keyPoolEnc", vault.encrypt(JSON.stringify(keyPool.exportSnapshot()), "runtime|keyPool"));
     await db.setState("accounts", accountStore.exportState());
     await db.setState("trials", trialManager.exportState());
-    await db.setState("billing", billing.exportState());
+    await db.setState("billingEnc", vault.encrypt(JSON.stringify(billing.exportState()), "runtime|billing"));
     await db.setState("flashcards", flashcardManager.exportState());
     await db.setState("schedules", scheduleManager.exportState());
   };

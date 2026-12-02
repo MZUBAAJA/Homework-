@@ -82,8 +82,9 @@ export class JsonFileStudyDatabase extends MemoryStudyDatabase {
 
   private flush(): void {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    const tmpPath = `${this.filePath}.tmp`;
     fs.writeFileSync(
-      this.filePath,
+      tmpPath,
       JSON.stringify(
         {
           attempts: this.attempts,
@@ -96,6 +97,7 @@ export class JsonFileStudyDatabase extends MemoryStudyDatabase {
       ),
       "utf8"
     );
+    fs.renameSync(tmpPath, this.filePath);
   }
 
   override async saveAttempt(record: HomeworkAttemptRecord): Promise<void> {

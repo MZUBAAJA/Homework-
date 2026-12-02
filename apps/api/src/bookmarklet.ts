@@ -21,6 +21,7 @@ export class BookmarkletStore {
   constructor(private readonly vault?: CredentialVault) {}
 
   create(discordUserId: string, platform: PlatformId, baseUrl: string, now = Date.now()) {
+    this.sweepExpired(now);
     const code = crypto.randomBytes(16).toString("hex"); // 128-bit unguessable token
     const session: BookmarkletSession = {
       code,
@@ -43,9 +44,24 @@ export class BookmarkletStore {
   }
 
   getActive(code: string, now = Date.now()): BookmarkletSession | null {
+    this.sweepExpired(now);
     const s = this.sessions.get(code);
     if (!s || s.consumedAt || now >= s.expiresAt) return null;
     return s;
+  }
+
+  sweepExpired(now = Date.now()): number {
+    let removed = 0;
+    for (const [code, s] of this.sessions.entries()) {
+      if (now >= s.expiresAt) {
+        this.sessions.delete(code);
+        if (this.latestCodeByUser.get(s.discordUserId) === code) {
+          this.latestCodeByUser.delete(s.discordUserId);
+        }
+        removed++;
+      }
+    }
+    return removed;
   }
 
   submitCapture(code: string, rawPayload: string, now = Date.now()): boolean {

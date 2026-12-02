@@ -43,7 +43,8 @@ if (process.env.DISCORD_TOKEN) {
     paperGen: runtime.paperGenerator,
     solver: runtime.solver,
     keyPool: runtime.keyPool,
-    browserSemaphore: runtime.browserSemaphore
+    browserSemaphore: runtime.browserSemaphore,
+    onPersist: runtime.persistAll
   });
 }
 

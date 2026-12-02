@@ -55,6 +55,7 @@ export interface DiscordBotDeps {
   solver?: HomeworkSolver;
   keyPool?: KeyPool;
   browserSemaphore?: { run: <T>(fn: () => Promise<T>) => Promise<T> };
+  onPersist?: () => Promise<void>;
 }
 
 export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Client {
@@ -471,6 +472,7 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
     if (interaction.isModalSubmit() && interaction.customId === "paywall:redeem_modal") {
       const key = interaction.fields.getTextInputValue("licence_key").trim();
       const ok = billing.redeemLicenceKey(unifiedId, key);
+      if (ok) await deps.onPersist?.().catch(() => undefined);
       await interaction.reply({
         content: ok
           ? "Premium unlocked! You now have access to Revisions, Question Papers, and Sample Papers."
