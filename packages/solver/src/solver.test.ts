@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FleetClient, KeyPool } from "@senai/token-fleet";
 import { humanizeText } from "./humanizer.js";
 import { sanitizeQuestionPaper } from "./injectionShield.js";
+import { solveDeterministicMath } from "./mathSolver.js";
 import { HomeworkSolver } from "./solver.js";
 
 describe("sanitizeQuestionPaper", () => {
@@ -66,5 +67,21 @@ describe("HomeworkSolver", () => {
     expect(out.answer).not.toContain("🌿");
     expect(out.answer.toLowerCase()).not.toContain("moreover");
     expect(out.answer.toLowerCase()).not.toContain("crucial");
+  });
+
+  it("solves arithmetic, fractions, percentages, linear and quadratic equations deterministically with zero API keys", async () => {
+    expect(solveDeterministicMath("20% of 150")?.answer).toBe("30");
+    expect(solveDeterministicMath("1/2 + 1/3")?.answer).toBe("5/6");
+    expect(solveDeterministicMath("Solve 2x + 4 = 10")?.answer).toBe("x = 3");
+    expect(solveDeterministicMath("Solve 5x - 3 = 2x + 9")?.answer).toBe("x = 4");
+    expect(solveDeterministicMath("x^2 + 5x + 6 = 0")?.answer).toBe("x = -2, x = -3");
+    expect(solveDeterministicMath("Calculate 12 * (3 + 4)")?.answer).toBe("84");
+
+    // Works inside HomeworkSolver even with an empty KeyPool
+    const emptySolver = new HomeworkSolver(new FleetClient(new KeyPool()));
+    const res = await emptySolver.solve({ questionText: "Solve 2x + 4 = 10" });
+    expect(res.answer).toBe("x = 3");
+    expect(res.provider).toBe("deterministic-math");
+    expect(res.verifiedByMathEngine).toBe(true);
   });
 });
