@@ -12,6 +12,9 @@ export interface QueuedHomeworkJob {
   discordUserId: string;
   platform: PlatformId;
   school?: string;
+  username?: string;
+  password?: string;
+  homeworkUrl?: string;
   authMode: AuthMode;
   loginType?: LoginType;
   pacingMode: PacingMode;
@@ -24,6 +27,9 @@ export interface EnqueueJobInput {
   discordUserId: string;
   platform: PlatformId;
   school?: string;
+  username?: string;
+  password?: string;
+  homeworkUrl?: string;
   authMode: AuthMode;
   loginType?: LoginType;
   pacingMode: PacingMode;
@@ -31,11 +37,16 @@ export interface EnqueueJobInput {
 }
 
 export type DmProgressCallback = (discordUserId: string, message: string) => Promise<void> | void;
+export type JobExecutor = (job: QueuedHomeworkJob) => Promise<void>;
 
 export class QueueManager {
   private readonly jobs: QueuedHomeworkJob[] = [];
+  private draining = false;
 
-  constructor(private readonly onDmProgress?: DmProgressCallback) {}
+  constructor(
+    private readonly onDmProgress?: DmProgressCallback,
+    private readonly executor?: JobExecutor
+  ) {}
 
   async enqueue(input: EnqueueJobInput): Promise<{ job: QueuedHomeworkJob; position: number }> {
     let targetMinutes = 0;
@@ -54,6 +65,9 @@ export class QueueManager {
       discordUserId: input.discordUserId,
       platform: input.platform,
       school: input.school,
+      username: input.username,
+      password: input.password,
+      homeworkUrl: input.homeworkUrl,
       authMode: input.authMode,
       loginType: input.loginType,
       pacingMode: input.pacingMode,
@@ -74,7 +88,39 @@ export class QueueManager {
       );
     }
 
+    if (this.executor && !this.draining) {
+      void this.drainQueue();
+    }
+
     return { job, position };
+  }
+
+  private async drainQueue(): Promise<void> {
+    if (!this.executor || this.draining) return;
+    this.draining = true;
+    try {
+      while (true) {
+        const next = this.jobs.find((j) => j.status === "queued");
+        if (!next) break;
+        next.status = "running";
+        try {
+          await this.executor(next);
+          next.status = "completed";
+        } catch (err) {
+          next.status = "failed";
+          await this.reportProgress(
+            next.jobId,
+            "failed",
+            err instanceof Error ? err.message : "Worker execution failed"
+          );
+        } finally {
+          // Scrub plaintext password from memory after execution
+          next.password = undefined;
+        }
+      }
+    } finally {
+      this.draining = false;
+    }
   }
 
   getQueuePosition(jobId: string): number {

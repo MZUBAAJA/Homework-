@@ -1,5 +1,7 @@
 import { MAX_INTERVAL_MINUTES, type PacingMode, type PlatformId } from "@senai/core";
 import type { HomeworkSolver } from "@senai/solver";
+export { PlaywrightPlatformBridge, type StudentLoginCredentials } from "./playwrightBridge.js";
+export { PLATFORM_BRIDGE_CONFIGS } from "./platformRegistry.js";
 
 export interface UrlHomeworkQuestion {
   id: string;

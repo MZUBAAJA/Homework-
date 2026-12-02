@@ -164,4 +164,26 @@ describe("QueueManager", () => {
     await qm.reportProgress(job.jobId, "correcting", "Reviewing Q3 after 3 minutes");
     expect(dms[1]).toContain("Reviewing Q3");
   });
+
+  it("executes queued jobs via wired worker executor and scrubs plaintext password after run", async () => {
+    const executedIds: string[] = [];
+    const qm = new QueueManager(undefined, async (job) => {
+      executedIds.push(job.jobId);
+      expect(job.password).toBe("secretPass");
+    });
+
+    const { job } = await qm.enqueue({
+      discordUserId: "u2",
+      platform: "maths",
+      username: "student@school.uk",
+      password: "secretPass",
+      authMode: "credentials",
+      pacingMode: "instant"
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(executedIds).toContain(job.jobId);
+    expect(job.status).toBe("completed");
+    expect(job.password).toBeUndefined();
+  });
 });

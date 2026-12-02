@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 export interface ReaInspectResult {
@@ -8,17 +9,22 @@ export interface ReaInspectResult {
 }
 
 /**
- * Invokes the cloned `morluto/rea` CLI (`scripts/rea.mjs`) for local
- * web-bundle / page / scenario inspection.
+ * Invokes `morluto/rea`:
+ * 1) Uses local `REA_REPO_PATH` or `./rea/scripts/rea.mjs` if present.
+ * 2) Falls back to `npx --yes rea-agents` so it works out of the box in fresh clones.
  */
 export function runReaCli(
   args: string[],
-  reaRoot = path.resolve(process.cwd(), "rea")
+  reaRoot = process.env.REA_REPO_PATH ?? path.resolve(process.cwd(), "rea")
 ): Promise<ReaInspectResult> {
   return new Promise((resolve) => {
     const cliEntry = path.join(reaRoot, "scripts", "rea.mjs");
-    const child = spawn(process.execPath, [cliEntry, ...args], {
-      cwd: reaRoot,
+    const hasLocal = fs.existsSync(cliEntry);
+    const cmd = hasLocal ? process.execPath : process.platform === "win32" ? "npx.cmd" : "npx";
+    const cmdArgs = hasLocal ? [cliEntry, ...args] : ["--yes", "rea-agents", ...args];
+
+    const child = spawn(cmd, cmdArgs, {
+      cwd: hasLocal ? reaRoot : process.cwd(),
       stdio: ["ignore", "pipe", "pipe"]
     });
     let stdout = "";

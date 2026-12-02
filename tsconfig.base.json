@@ -16,7 +16,8 @@
       "@senai/token-fleet": ["packages/token-fleet/src/index.ts"],
       "@senai/solver": ["packages/solver/src/index.ts"],
       "@senai/tutor": ["packages/tutor/src/index.ts"],
-      "@senai/billing": ["apps/api/src/billing.ts"]
+      "@senai/billing": ["apps/api/src/billing.ts"],
+      "@senai/worker": ["apps/worker/src/index.ts"]
     }
   },
   "include": ["packages/*/src/**/*.ts", "apps/*/src/**/*.ts"],

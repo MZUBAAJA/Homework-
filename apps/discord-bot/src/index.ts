@@ -9,8 +9,14 @@ import {
 } from "discord.js";
 import { SUPPORTED_PLATFORMS, type LoginType, type PacingMode, type PlatformId } from "@senai/core";
 import { BillingManager, loadBillingConfigFromEnv } from "@senai/billing";
+import { HomeworkSolver } from "@senai/solver";
 import { FleetClient, KeyPool } from "@senai/token-fleet";
 import { PerformanceStore, QuestionPaperGenerator, RevisionTeacher } from "@senai/tutor";
+import {
+  PLATFORM_BRIDGE_CONFIGS,
+  PlaywrightPlatformBridge,
+  runUrlHomeworkJob
+} from "@senai/worker";
 import { handlePrefixCommand } from "./commands.js";
 import { GuildConfigStore } from "./guildConfig.js";
 import {
@@ -50,16 +56,76 @@ const client = new Client({
 
 const guildStore = new GuildConfigStore(process.env.GUILD_CONFIG_PATH ?? "./data/guild-configs.json");
 const pool = new KeyPool();
+if (process.env.NVIDIA_API_KEYS) pool.importFromText("nvidia", process.env.NVIDIA_API_KEYS);
+if (process.env.GEMINI_API_KEYS) pool.importFromText("gemini", process.env.GEMINI_API_KEYS);
+if (process.env.GROQ_API_KEYS) pool.importFromText("groq", process.env.GROQ_API_KEYS);
+if (process.env.OPENAI_API_KEYS) pool.importFromText("openai", process.env.OPENAI_API_KEYS);
+
 const fleet = new FleetClient(pool);
+const solver = new HomeworkSolver(fleet);
 const perfStore = new PerformanceStore();
 const teacher = new RevisionTeacher(fleet, perfStore);
 const paperGen = new QuestionPaperGenerator(fleet, perfStore);
 const billing = new BillingManager(loadBillingConfigFromEnv());
 
-const queueManager = new QueueManager(async (discordUserId, text) => {
+const sendDm = async (discordUserId: string, text: string) => {
   const user = await client.users.fetch(discordUserId).catch(() => null);
   if (user) {
     await user.send(text).catch(() => undefined);
+  }
+};
+
+const queueManager = new QueueManager(sendDm, async (job) => {
+  const bridge = new PlaywrightPlatformBridge();
+  try {
+    await bridge.launch(process.env.HEADLESS !== "false");
+    if (job.authMode === "credentials" && job.username && job.password) {
+      const loginRes = await bridge.loginWithCredentials({
+        platform: job.platform,
+        schoolName: job.school,
+        emailOrUsername: job.username,
+        password: job.password,
+        loginType: job.loginType ?? "normal"
+      });
+      if (!loginRes.ok) {
+        await sendDm(job.discordUserId, `[${job.platform}] ${loginRes.reason ?? "Login paused."}`);
+        return;
+      }
+    }
+
+    const targetUrl = job.homeworkUrl ?? PLATFORM_BRIDGE_CONFIGS[job.platform].loginUrl;
+    const questions = await bridge.extractQuestions();
+    await runUrlHomeworkJob(
+      {
+        jobId: job.jobId,
+        homeworkUrl: targetUrl,
+        platform: job.platform,
+        pacingMode: job.pacingMode,
+        targetDurationMinutes: job.targetDurationMinutes,
+        questions
+      },
+      {
+        solver,
+        browser: bridge,
+        onProgress: async (ev) => {
+          await sendDm(job.discordUserId, `[${job.platform} | ${job.jobId}] ${ev.detail}`);
+        }
+      }
+    );
+
+    perfStore.recordAttempt({
+      id: job.jobId,
+      userId: job.discordUserId,
+      platform: job.platform,
+      subject: job.platform,
+      topic: `${job.platform} homework`,
+      questionPrompt: questions[0]?.prompt ?? "Completed session",
+      correctOnFirstTry: true,
+      neededCorrection: job.pacingMode === "interval",
+      timestamp: Date.now()
+    });
+  } finally {
+    await bridge.close();
   }
 });
 
@@ -290,6 +356,7 @@ client.on("interactionCreate", async (interaction: Interaction) => {
     const platform = interaction.customId.replace("queue:modal:", "") as PlatformId;
     const school = interaction.fields.getTextInputValue("school").trim() || undefined;
     const username = interaction.fields.getTextInputValue("username").trim();
+    const password = interaction.fields.getTextInputValue("password").trim() || undefined;
     const loginTypeRaw = (interaction.fields.getTextInputValue("login_type").trim() || "normal").toLowerCase();
     const pacingRaw = interaction.fields.getTextInputValue("pacing").trim().toLowerCase();
 
@@ -305,6 +372,8 @@ client.on("interactionCreate", async (interaction: Interaction) => {
         discordUserId: interaction.user.id,
         platform,
         school,
+        username,
+        password,
         authMode,
         loginType,
         pacingMode,

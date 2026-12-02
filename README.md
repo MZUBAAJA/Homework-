@@ -56,5 +56,9 @@ Because the code is split into small, clean files, you can open this folder in *
    npm test
    ```
 5. **Start the services:**
-   - API + Web UI: `node --experimental-strip-types apps/api/src/server.ts`
-   - Discord Bot: `npm --workspace=@senai/discord-bot start`
+   - API + Web UI: `npm --workspace=@senai/api start`
+   - Discord Bot (wired to worker + Token Fleet): `npm --workspace=@senai/discord-bot start`
+   - Standalone URL Worker CLI: `npm --workspace=@senai/worker start -- https://example.com/homework`
+
+> **Note on Platform Selectors & Credentials:**  
+> Live third-party school portals require your own student credentials and may update their HTML or use anti-bot protection. The selectors in `apps/worker/src/platformRegistry.ts` are starter templates verified against local HTML fixtures in tests; use `packages/rea-bridge` (`npx rea-agents`) or Chrome DevTools to inspect and update selectors for any live site you maintain.
