@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_INTERVAL_MINUTES, type LoginType, type PacingMode, type PlatformId } from "@senai/core";
+import { FleetClient, KeyPool } from "@senai/token-fleet";
+import { FlashcardManager, PerformanceStore, type FlashcardRating } from "@senai/tutor";
 import { EncryptedAccountStore } from "./accountStore.js";
 import { extractClientIp, FreeTrialManager } from "./antiAlt.js";
 import { BookmarkletStore } from "./bookmarklet.js";
@@ -64,6 +66,13 @@ export function createApiServer(
     process.env.CREDENTIAL_ENCRYPTION_KEY ?? "dev-openstudy-vault-secret-change-me"
   );
   const accountStore = new EncryptedAccountStore(vault);
+  const perfStore = new PerformanceStore();
+  const keyPool = new KeyPool();
+  if (process.env.NVIDIA_API_KEYS) keyPool.importFromText("nvidia", process.env.NVIDIA_API_KEYS);
+  if (process.env.GEMINI_API_KEYS) keyPool.importFromText("gemini", process.env.GEMINI_API_KEYS);
+  if (process.env.GROQ_API_KEYS) keyPool.importFromText("groq", process.env.GROQ_API_KEYS);
+  if (process.env.OPENAI_API_KEYS) keyPool.importFromText("openai", process.env.OPENAI_API_KEYS);
+  const flashcardManager = new FlashcardManager(perfStore, new FleetClient(keyPool));
   const oauthStates = new Map<string, { discordUserId?: string; provider: string; expiresAt: number }>();
   const webJobs: Array<Record<string, unknown>> = [];
   const webDir = config.webPublicDir ?? path.resolve(process.cwd(), "apps/web/public");
@@ -88,6 +97,70 @@ export function createApiServer(
     if (url.pathname === "/api/me" && req.method === "GET") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ authenticated: Boolean(session), session }));
+      return;
+    }
+
+    if (url.pathname === "/api/flashcards" && req.method === "GET") {
+      if (!session) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Sign in to view your profile flashcards." }));
+        return;
+      }
+      const cards = flashcardManager.listUserCards(session.userId);
+      const due = flashcardManager.getDueCards(session.userId);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ cards, dueCount: due.length }));
+      return;
+    }
+
+    if (url.pathname === "/api/flashcards/generate" && req.method === "POST") {
+      if (!session) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Authentication required." }));
+        return;
+      }
+      const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
+      if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Invalid CSRF token." }));
+        return;
+      }
+      const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+      const topic = typeof body.topic === "string" ? body.topic : undefined;
+      const cards = await flashcardManager.generateForUser(session.userId, topic);
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ cards }));
+      return;
+    }
+
+    if (url.pathname === "/api/flashcards/review" && req.method === "POST") {
+      if (!session) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Authentication required." }));
+        return;
+      }
+      const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
+      if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Invalid CSRF token." }));
+        return;
+      }
+      const body = await readJsonBody(req).catch(() => null);
+      const cardId = typeof body?.cardId === "string" ? body.cardId : "";
+      const rating = Number(body?.rating);
+      if (!cardId || ![0, 1, 2, 3].includes(rating)) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "cardId and rating (0..3) are required." }));
+        return;
+      }
+      const updated = flashcardManager.reviewCard(session.userId, cardId, rating as FlashcardRating);
+      if (!updated) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Flashcard not found." }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ card: updated }));
       return;
     }
 
@@ -334,7 +407,10 @@ export function createApiServer(
         ? "styles.css"
         : url.pathname === "/app.js"
           ? "app.js"
-          : url.pathname === "/" || url.pathname === "/login" || url.pathname === "/dashboard"
+          : url.pathname === "/" ||
+              url.pathname === "/login" ||
+              url.pathname === "/dashboard" ||
+              url.pathname === "/flashcards"
             ? "index.html"
             : null;
     if (staticFile && req.method === "GET") {

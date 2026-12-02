@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FleetClient, KeyPool } from "@senai/token-fleet";
+import { FlashcardManager } from "./flashcards.js";
 import { QuestionPaperGenerator } from "./paperGenerator.js";
 import { PerformanceStore } from "./performanceStore.js";
 import { RevisionTeacher } from "./revisionTeacher.js";
@@ -135,5 +136,33 @@ describe("PerformanceStore, RevisionTeacher & QuestionPaperGenerator", () => {
     expect(sample.timeAllowedMinutes).toBe(90);
     expect(sample.sections.length).toBe(2);
     expect(sample.totalMarks).toBe(6);
+  });
+
+  it("generates profile flashcards from homework and schedules reviews via SM-2", async () => {
+    const store = new PerformanceStore();
+    store.recordAttempt({
+      id: "hw-1",
+      userId: "u-fc",
+      platform: "science",
+      subject: "Biology",
+      topic: "Osmosis",
+      questionPrompt: "What is osmosis?",
+      correctOnFirstTry: false,
+      neededCorrection: true,
+      timestamp: 100
+    });
+
+    const mgr = new FlashcardManager(store);
+    const created = await mgr.generateForUser("u-fc");
+    expect(created.length).toBe(1);
+    expect(created[0]?.topic).toBe("Osmosis");
+
+    const now = Date.now() + 1_000;
+    expect(mgr.getDueCards("u-fc", now).length).toBe(1);
+
+    const reviewed = mgr.reviewCard("u-fc", created[0]!.id, 2, now)!; // Good -> 1 day
+    expect(reviewed.intervalDays).toBe(1);
+    expect(mgr.getDueCards("u-fc", now + 1000).length).toBe(0);
+    expect(mgr.getDueCards("u-fc", now + 2 * 86_400_000).length).toBe(1);
   });
 });

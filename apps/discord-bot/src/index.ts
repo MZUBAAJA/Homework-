@@ -11,7 +11,13 @@ import { SUPPORTED_PLATFORMS, type LoginType, type PacingMode, type PlatformId }
 import { BillingManager, loadBillingConfigFromEnv } from "@senai/billing";
 import { HomeworkSolver } from "@senai/solver";
 import { FleetClient, KeyPool } from "@senai/token-fleet";
-import { PerformanceStore, QuestionPaperGenerator, RevisionTeacher } from "@senai/tutor";
+import {
+  FlashcardManager,
+  PerformanceStore,
+  QuestionPaperGenerator,
+  RevisionTeacher,
+  type FlashcardRating
+} from "@senai/tutor";
 import {
   PLATFORM_BRIDGE_CONFIGS,
   PlaywrightPlatformBridge,
@@ -22,6 +28,7 @@ import { GuildConfigStore } from "./guildConfig.js";
 import {
   buildBookmarkletGuideEmbed,
   buildBookmarkletPickerPanel,
+  buildFlashcardPanel,
   buildPaperSelectorPanel,
   buildPaywallPanel,
   buildPickLoginPanel,
@@ -66,6 +73,7 @@ const solver = new HomeworkSolver(fleet);
 const perfStore = new PerformanceStore();
 const teacher = new RevisionTeacher(fleet, perfStore);
 const paperGen = new QuestionPaperGenerator(fleet, perfStore);
+const flashcardMgr = new FlashcardManager(perfStore, fleet);
 const billing = new BillingManager(loadBillingConfigFromEnv());
 
 const sendDm = async (discordUserId: string, text: string) => {
@@ -139,7 +147,8 @@ client.once("ready", async () => {
       { name: "freetrial", description: "Verify via Discord OAuth to claim your 14-day free trial" },
       { name: "revise", description: "Easy ELI5 revision notes from past homework, topic, chapter, or link" },
       { name: "questionpaper", description: "Generate a preparatory question paper for your school & grade" },
-      { name: "samplepaper", description: "Generate a full exam-mode sample paper with mark scheme" }
+      { name: "samplepaper", description: "Generate a full exam-mode sample paper with mark scheme" },
+      { name: "flashcards", description: "Study spaced-repetition flashcards synced with your web profile" }
     ])
     .catch(() => undefined);
 });
@@ -201,9 +210,59 @@ client.on("interactionCreate", async (interaction: Interaction) => {
       });
       return;
     }
+    if (interaction.commandName === "flashcards") {
+      let due = flashcardMgr.getDueCards(interaction.user.id);
+      if (due.length === 0) {
+        await flashcardMgr.generateForUser(interaction.user.id);
+        due = flashcardMgr.getDueCards(interaction.user.id);
+      }
+      const card = due[0] ?? flashcardMgr.listUserCards(interaction.user.id)[0];
+      if (!card) {
+        await interaction.reply({ content: "No flashcards available yet.", ephemeral: true });
+        return;
+      }
+      await interaction.reply({
+        ...buildFlashcardPanel(card, due.length, false, `${publicBaseUrl.replace(/\/$/, "")}/flashcards`),
+        ephemeral: true
+      });
+      return;
+    }
   }
 
   if (interaction.isButton()) {
+    if (interaction.customId.startsWith("fc:flip:")) {
+      const cardId = interaction.customId.replace("fc:flip:", "");
+      const card = flashcardMgr.listUserCards(interaction.user.id).find((c) => c.id === cardId);
+      if (!card) {
+        await interaction.reply({ content: "Flashcard not found.", ephemeral: true });
+        return;
+      }
+      const due = flashcardMgr.getDueCards(interaction.user.id);
+      await interaction.update(
+        buildFlashcardPanel(card, due.length, true, `${publicBaseUrl.replace(/\/$/, "")}/flashcards`)
+      );
+      return;
+    }
+
+    if (interaction.customId.startsWith("fc:rate:")) {
+      const [, , cardId, ratingStr] = interaction.customId.split(":");
+      const rating = Number(ratingStr) as FlashcardRating;
+      if (cardId) flashcardMgr.reviewCard(interaction.user.id, cardId, rating);
+      const due = flashcardMgr.getDueCards(interaction.user.id);
+      if (due.length === 0) {
+        await interaction.update({
+          content: "All due flashcards reviewed! Check your profile on the website anytime.",
+          embeds: [],
+          components: []
+        });
+        return;
+      }
+      await interaction.update(
+        buildFlashcardPanel(due[0]!, due.length, false, `${publicBaseUrl.replace(/\/$/, "")}/flashcards`)
+      );
+      return;
+    }
+
     if (interaction.customId === "queue:join" || interaction.customId === "queue:settings") {
       if (!onboardedUsers.has(interaction.user.id)) {
         onboardedUsers.add(interaction.user.id);

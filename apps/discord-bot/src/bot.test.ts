@@ -5,6 +5,7 @@ import {
   buildBookmarkletGuideEmbed,
   buildBookmarkletPickerPanel,
   buildFaqEmbed,
+  buildFlashcardPanel,
   buildHistoryPanel,
   buildLeaveReviewPanel,
   buildPaperSelectorPanel,
@@ -129,6 +130,27 @@ describe("Discord Panels & Platforms", () => {
     const paywallJson = JSON.stringify(paywall.embeds[0]?.toJSON());
     expect(paywallJson).toContain("openstudy@upi");
     expect(paywallJson).toContain("T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb");
+
+    const fcPanel = buildFlashcardPanel(
+      {
+        id: "fc1",
+        userId: "u1",
+        subject: "Maths",
+        topic: "Quadratics",
+        front: "What is the quadratic formula?",
+        back: "x = (-b +/- sqrt(b^2 - 4ac)) / 2a",
+        easeFactor: 2.5,
+        intervalDays: 1,
+        repetitions: 1,
+        nextReviewAt: 0,
+        createdAt: 0
+      },
+      3,
+      false,
+      "https://example.com/flashcards"
+    );
+    expect(fcPanel.embeds[0]?.toJSON().title).toContain("Flashcards - Maths: Quadratics");
+    expect(fcPanel.components.length).toBe(2);
   });
 });
 

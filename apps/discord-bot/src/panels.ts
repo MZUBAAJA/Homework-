@@ -7,6 +7,7 @@ import {
 } from "discord.js";
 import { SUPPORTED_PLATFORMS, type HomeworkAttemptRecord } from "@senai/core";
 import type { BillingConfig } from "@senai/billing";
+import type { Flashcard } from "@senai/tutor";
 
 export interface PanelBrandOptions {
   brandName?: string;
@@ -533,4 +534,40 @@ export function buildPaywallPanel(cfg: BillingConfig) {
   );
 
   return { embeds: [embed], components: [row] };
+}
+
+/**
+ * Interactive /flashcards Discord embed with Flip, SM-2 rating buttons, and Web profile link.
+ */
+export function buildFlashcardPanel(
+  card: Flashcard,
+  dueCount: number,
+  showAnswer = false,
+  webUrl = "http://localhost:3000/flashcards"
+) {
+  const embed = new EmbedBuilder()
+    .setTitle(`Flashcards - ${card.subject}: ${card.topic}`)
+    .setColor(0x5865f2)
+    .setDescription(
+      showAnswer
+        ? `**Question:**\n${card.front}\n\n**Answer:**\n${card.back}\n\n*Due cards remaining: ${dueCount} | Interval: ${card.intervalDays}d*`
+        : `**Question:**\n${card.front}\n\n*Click **Show Answer** to flip. Due cards remaining: ${dueCount}*`
+    );
+
+  const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`fc:flip:${card.id}`)
+      .setLabel(showAnswer ? "Hide Answer" : "Show Answer")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setLabel("Open on Website").setStyle(ButtonStyle.Link).setURL(webUrl)
+  );
+
+  const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`fc:rate:${card.id}:0`).setLabel("Again").setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`fc:rate:${card.id}:1`).setLabel("Hard").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`fc:rate:${card.id}:2`).setLabel("Good").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`fc:rate:${card.id}:3`).setLabel("Easy").setStyle(ButtonStyle.Primary)
+  );
+
+  return { embeds: [embed], components: [row1, row2] };
 }
