@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FleetClient, KeyPool } from "@senai/token-fleet";
 import { HomeworkSolver } from "@senai/solver";
 import { computePacingSchedule, detectPlatformFromUrl, runUrlHomeworkJob } from "./index.js";
+import { typeLikeHuman } from "./playwrightBridge.js";
 
 describe("URL Homework Worker", () => {
   it("detects platform from URL and computes instant vs interval + 3m correction schedule", () => {
@@ -63,5 +64,29 @@ describe("URL Homework Worker", () => {
     expect(result).toEqual({ solvedCount: 2, correctedCount: 1 });
     expect(stages).toEqual(["navigating", "mistake_planted", "answering", "correcting", "completed"]);
     expect(submissions[submissions.length - 1]).toEqual({ id: "q1", answer: "x = 5" });
+  });
+
+  it("types slowly word by word with random thinking pauses via typeLikeHuman", async () => {
+    const typedChunks: Array<{ text: string; delay?: number }> = [];
+    const pauses: number[] = [];
+
+    await typeLikeHuman(
+      {
+        click: async () => undefined,
+        fill: async () => undefined,
+        pressSequentially: async (text, opts) => {
+          typedChunks.push({ text, delay: opts?.delay });
+        }
+      },
+      "Plants use sunlight. They make food.",
+      async (ms) => {
+        pauses.push(ms);
+      },
+      () => 0.5
+    );
+
+    expect(typedChunks.length).toBeGreaterThan(3);
+    expect(typedChunks.every((c) => (c.delay ?? 0) >= 45)).toBe(true);
+    expect(pauses.length).toBeGreaterThanOrEqual(2); // thinking pauses after sentences
   });
 });

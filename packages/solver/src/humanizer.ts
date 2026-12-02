@@ -49,6 +49,7 @@ export const HUMANIZATION_SYSTEM_RULES = [
   "STRICT RULE: Do NOT use hard English words, fancy academic words, or rare vocabulary. Always pick the easiest, simplest everyday word that means the same thing.",
   "STRICT RULE: Never use AI buzzwords (such as delve, tapestry, testament, nuanced, multifaceted, moreover, furthermore, additionally, consequently, notably, pivotal, leverage, underscore, paramount, intricate, comprehensive, crucial, plethora, myriad, ubiquitous, elucidate, paradigm, holistic, meticulous, foster, embark, realm, beacon, seamless, vibrant).",
   "Use short, clear sentences and plain everyday words an average teenager would actually write.",
+  "Keep your answer natural and concise like a real student, never overly long or bloated.",
   "If the question asks for a specific number of paragraphs, write that exact number of paragraphs."
 ].join("\n");
 

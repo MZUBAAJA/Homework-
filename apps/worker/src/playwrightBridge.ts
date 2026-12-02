@@ -212,14 +212,22 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
     }, selector);
   }
 
-  async submitAnswer(questionId: string, answer: string): Promise<void> {
+  async submitAnswer(
+    questionId: string,
+    answer: string,
+    options?: { humanTyping?: boolean; sleep?: (ms: number) => Promise<void> }
+  ): Promise<void> {
     const page = this.requirePage();
     const container = page.locator(`[data-question-id="${questionId}"], #${questionId}`).first();
     const scope = (await container.count()) > 0 ? container : page.locator("body");
 
     const input = scope.locator(this.activeConfig.answerInputSelector).first();
     if ((await input.count()) > 0) {
-      await input.fill(answer);
+      if (options?.humanTyping) {
+        await typeLikeHuman(input, answer, options.sleep);
+      } else {
+        await input.fill(answer);
+      }
     }
 
     if (this.activeConfig.submitAnswerSelector) {
@@ -228,6 +236,43 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
         await btn.click();
         await page.waitForLoadState("domcontentloaded").catch(() => undefined);
       }
+    }
+  }
+}
+
+export interface TypableLocator {
+  click(): Promise<void>;
+  fill(value: string): Promise<void>;
+  pressSequentially(text: string, options?: { delay?: number }): Promise<void>;
+}
+
+/**
+ * Types slowly like a real student: clears the field, types word by word with
+ * per-keystroke jitter, and inserts random thinking pauses at punctuation or
+ * random intervals.
+ */
+export async function typeLikeHuman(
+  locator: TypableLocator,
+  text: string,
+  sleepImpl: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  rand: () => number = Math.random
+): Promise<void> {
+  await locator.click();
+  await locator.fill("");
+
+  const chunks = text.split(/(\s+)/);
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i]!;
+    if (!chunk) continue;
+
+    const keyDelay = Math.round(45 + rand() * 95); // 45-140ms per character
+    await locator.pressSequentially(chunk, { delay: keyDelay });
+
+    // Random thinking pause after sentences or ~25% of words (700ms - 2400ms)
+    const endsSentence = /[.!?]$/.test(chunk.trim());
+    if (endsSentence || (chunk.trim().length > 0 && rand() < 0.25)) {
+      const thinkMs = Math.round(700 + rand() * 1700);
+      await sleepImpl(thinkMs);
     }
   }
 }

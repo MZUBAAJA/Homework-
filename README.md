@@ -1,23 +1,60 @@
-# OpenStudy (Open-Source Homework Queue, Revision Teacher & Exam Paper Platform)
+# OpenStudy — Open-Source Homework, Revision & Exam Paper Platform
 
-An open-source, self-hostable homework queue, AI revision teacher, and exam paper generator with a Discord bot, zero-trust web dashboard, and multi-provider Token Fleet (`nvidia`, `gemini`, `groq`, `openai`).
+Welcome! **OpenStudy** is a free, open-source toolkit you can self-host for students and study communities. It includes a **Discord bot**, a **clean web dashboard**, a **multi-provider AI Token Fleet** (NVIDIA, Gemini, Groq, OpenAI), and **browser automation** for 13+ learning platforms.
 
-## Features
-- **13+ Platform Bridges (`apps/worker`):** Maths, Reader, Science, LanguageNut, Bedrock, Educake, Century, MathsWatch, Carousel, DrFrost, Tassomai, SentenceBuilders, ActiveHub.
-- **Mass Token Fleet (`packages/token-fleet`):** Supports bulk API keys across NVIDIA NIM, Google Gemini, Groq, and OpenAI with model ranking and automatic rate-limit preservation until reset.
-- **Humanized Solver & AI-Trap Shield (`packages/solver`):** Ignores embedded AI-trap instructions on question papers, bans hyphens/emojis/AI buzzwords/hard English words, and enforces exact paragraph counts.
-- **Revision Teacher & Exam Paper Generator (`packages/tutor`):**
-  - ELI5 + real-life example revision notes from past homework, topic, chapter, or link.
-  - School/nearby-school preparatory question papers by grade, school, and chapter.
-  - Full exam-mode sample papers (Sections A/B/C + mark scheme).
-- **Discord Bot (`apps/discord-bot`):** `/login`, `/freetrial` (14-day trial with anti-alt IP/VPN check), `/revise`, `/questionpaper`, `/samplepaper`, `!queue`, `!faq`, `!review`, `!premium`, `!ticket` (AI-editable), `!staffrole`, `!adminrole`, `!premiumrole`, `?history @user`.
-- **Zero-Trust Web UI & API (`apps/api`, `apps/web`):** Signed `HttpOnly` sessions, CSRF tokens, CSP/XSS headers, SSRF URL validation, salted `scrypt` + AES-256-GCM credential vault, and Supabase/MongoDB support (`packages/db`).
+---
 
-## Setup
-1. Copy `.env.example` to `.env` and fill in your own secrets (never commit `.env`).
-2. Install & verify:
+## What It Does (In Plain English)
+- **Homework Queue (`Instant` or `Custom Time` up to 2h 30m):** Logs into supported platforms (using encrypted credentials or a 5-minute Bookmarklet), types answers slowly like a real person with random thinking pauses, and sends live progress updates to Discord DMs.
+- **Humanized Writing & AI-Trap Shield:** Ignores hidden traps left for AI on question papers, avoids hyphens, emojis, hard English words, and AI buzzwords, and writes the exact number of paragraphs asked.
+- **Easy Revision Notes (`/revise`):** Scans past homework (or takes a topic, chapter, or link) and explains it like you're 5 years old with real-life examples.
+- **Question & Sample Papers (`/questionpaper`, `/samplepaper`):** Builds practice papers for your school & grade (searching nearby schools if needed) and full exam-mode sample papers with mark schemes.
+- **Mass API Key Fleet:** Load lots of NVIDIA, Gemini, Groq, and OpenAI keys. If one key hits a rate limit, it stays paused until it resets while the next key in the pool takes over automatically.
+- **Flexible Paywall or Free Mode:** Offer everything free (`PREMIUM_MODE=free`), or use Stripe, custom payment links, Crypto, UPI, 14-day anti-alt Free Trials, or Discord ticket verification.
+
+---
+
+## Option 1: Change Anything Using an AI Agent (Super Easy!)
+
+Because the code is split into small, clean files, you can open this folder in **any AI coding tool** (Cursor, Antigravity, GitHub Copilot, Claude Code, Windsurf) and just tell the AI what you want to change!
+
+### Quick File Map for Your AI Agent
+| What you want to change | Tell your AI agent to edit this file |
+| --- | --- |
+| **Discord Ticket panel, rules, or buttons** | `apps/discord-bot/src/ticketPanel.ts` |
+| **Discord Queue / FAQ / Premium / Revision embeds** | `apps/discord-bot/src/panels.ts` |
+| **Discord `!` prefix & `/` slash commands** | `apps/discord-bot/src/commands.ts` & `apps/discord-bot/src/index.ts` |
+| **AI writing style, banned words, or paragraph rules** | `packages/solver/src/humanizer.ts` |
+| **AI-trap question paper shield** | `packages/solver/src/injectionShield.ts` |
+| **Revision notes & Question/Sample paper prompts** | `packages/tutor/src/revisionTeacher.ts` & `paperGenerator.ts` |
+| **AI model rankings & key rotation** | `packages/token-fleet/src/modelRanking.ts` & `keyPool.ts` |
+| **Supported homework platforms & selectors** | `apps/worker/src/platformRegistry.ts` |
+| **Slow human typing & thinking pauses** | `apps/worker/src/playwrightBridge.ts` |
+| **Website colors, layout, and forms** | `apps/web/public/index.html`, `styles.css`, `app.js` |
+| **Paywall, Stripe / Crypto / UPI / Free mode** | `apps/api/src/billing.ts` |
+| **Database (Supabase / MongoDB / Memory)** | `packages/db/src/index.ts` |
+
+### Example Prompts You Can Give an AI Agent
+- *"Edit `apps/discord-bot/src/ticketPanel.ts` to add a new 'Account Help' button."*
+- *"Edit `apps/web/public/styles.css` to make the website theme light blue."*
+- *"Edit `apps/worker/src/platformRegistry.ts` to add a new study website."*
+
+---
+
+## Option 2: Set It Up Yourself (Step by Step)
+
+1. **Install Node.js** (v22 or newer).
+2. **Install dependencies:**
    ```bash
    npm install
+   ```
+3. **Create your `.env` file:**
+   Copy `.env.example` to `.env` and fill in your own tokens (Discord bot token, encryption key, optional Google/Microsoft OAuth, Supabase/MongoDB, and Stripe/Crypto/UPI settings). **Never share or commit your `.env` file.**
+4. **Run the tests to verify everything works:**
+   ```bash
    npm run typecheck
    npm test
    ```
+5. **Start the services:**
+   - API + Web UI: `node --experimental-strip-types apps/api/src/server.ts`
+   - Discord Bot: `npm --workspace=@senai/discord-bot start`
