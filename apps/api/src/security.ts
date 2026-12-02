@@ -119,20 +119,26 @@ export function validateHomeworkUrl(rawUrl: string): { ok: true; url: URL } | { 
 export function isPrivateIp(ip: string): boolean {
   if (net.isIPv4(ip)) {
     const [a, b] = ip.split(".").map(Number);
-    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === undefined || b === undefined) return true;
+    if (a === 10 || a === 127 || a === 0 || a >= 224) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
     if (a === 169 && b === 254) return true;
     if (a === 192 && b === 168) return true;
-    if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
     return false;
   }
   if (net.isIPv6(ip)) {
     const lower = ip.toLowerCase();
+    if (lower.startsWith("::ffff:")) {
+      return isPrivateIp(lower.slice(7));
+    }
     return (
       lower === "::1" ||
       lower === "::" ||
       lower.startsWith("fc") ||
       lower.startsWith("fd") ||
-      lower.startsWith("fe80:")
+      /^fe[89ab][0-9a-f]?:/i.test(lower) ||
+      lower.startsWith("ff")
     );
   }
   return true;

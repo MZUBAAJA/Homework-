@@ -79,6 +79,8 @@ describe("Zero-Trust Security & Student OAuth", () => {
     expect(validateHomeworkUrl("file:///etc/passwd").ok).toBe(false);
     expect(validateHomeworkUrl("https://www.sparxmaths.uk/student").ok).toBe(true);
     expect(isPrivateIp("10.0.0.5")).toBe(true);
+    expect(isPrivateIp("100.64.0.1")).toBe(true);
+    expect(isPrivateIp("::ffff:127.0.0.1")).toBe(true);
     expect(isPrivateIp("169.254.169.254")).toBe(true);
     expect(isPrivateIp("::1")).toBe(true);
     expect(isPrivateIp("8.8.8.8")).toBe(false);
@@ -193,6 +195,7 @@ describe("API Server Security Smoke Check", () => {
 
       // Bookmarklet CORS preflight + single-use submit
       const { session } = bookmarklets.create("discord:u1", "century", `http://127.0.0.1:${port}`);
+      expect(bookmarklets.getLatestCodeForUser("discord:u1")).toBe(session.code);
       const optRes = await fetch(`http://127.0.0.1:${port}/bm/${session.code}/submit`, { method: "OPTIONS" });
       expect(optRes.status).toBe(204);
       expect(optRes.headers.get("access-control-allow-origin")).toBe("*");

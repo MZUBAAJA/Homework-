@@ -48,6 +48,7 @@ export interface AppRuntime {
   bookmarklets: BookmarkletStore;
   accountStore: EncryptedAccountStore;
   scheduleManager: WeeklyScheduleManager;
+  browserSemaphore: BrowserSemaphore;
   executeWebJob: (job: WebHomeworkJob) => Promise<void>;
   startSchedulerLoop: () => NodeJS.Timeout;
 }
@@ -59,7 +60,7 @@ export class BrowserSemaphore {
   constructor(private readonly maxConcurrent = 2) {}
 
   async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.active >= this.maxConcurrent) {
+    while (this.active >= this.maxConcurrent) {
       await new Promise<void>((resolve) => this.waiters.push(resolve));
     }
     this.active++;
@@ -180,6 +181,7 @@ export function createAppRuntime(overrides?: {
     bookmarklets,
     accountStore,
     scheduleManager,
+    browserSemaphore,
     executeWebJob,
     startSchedulerLoop
   };

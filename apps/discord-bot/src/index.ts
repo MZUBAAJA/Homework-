@@ -54,6 +54,7 @@ export interface DiscordBotDeps {
   paperGen?: QuestionPaperGenerator;
   solver?: HomeworkSolver;
   keyPool?: KeyPool;
+  browserSemaphore?: { run: <T>(fn: () => Promise<T>) => Promise<T> };
 }
 
 export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Client {
@@ -98,65 +99,73 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
   };
 
   const queueManager = new QueueManager(sendDm, async (job) => {
-    const bridge = new PlaywrightPlatformBridge();
-    const unifiedId = `discord:${job.discordUserId}`;
-    try {
-      await bridge.launch(process.env.HEADLESS !== "false");
-      if (job.authMode === "bookmarklet" && job.bookmarkletCode) {
-        const captured = bookmarkletStore.consumeDecryptedPayload(job.bookmarkletCode, unifiedId);
-        if (!captured) {
-          await sendDm(job.discordUserId, `[${job.platform}] Bookmarklet session not captured or expired.`);
-          return;
-        }
-        await bridge.restoreBookmarkletSession(captured);
-      } else if (job.authMode === "credentials" && job.username && job.password) {
-        const loginRes = await bridge.loginWithCredentials({
-          platform: job.platform,
-          schoolName: job.school,
-          emailOrUsername: job.username,
-          password: job.password,
-          loginType: job.loginType ?? "normal"
-        });
-        if (!loginRes.ok) {
-          await sendDm(job.discordUserId, `[${job.platform}] ${loginRes.reason ?? "Login paused."}`);
-          return;
-        }
-      }
-
-      const targetUrl = job.homeworkUrl ?? PLATFORM_BRIDGE_CONFIGS[job.platform].loginUrl;
-      await bridge.navigate(targetUrl);
-      const questions = await bridge.extractQuestions();
-      await runUrlHomeworkJob(
-        {
-          jobId: job.jobId,
-          homeworkUrl: targetUrl,
-          platform: job.platform,
-          pacingMode: job.pacingMode,
-          targetDurationMinutes: job.targetDurationMinutes,
-          questions
-        },
-        {
-          solver,
-          browser: bridge,
-          onProgress: async (ev) => {
-            await sendDm(job.discordUserId, `[${job.platform} | ${job.jobId}] ${ev.detail}`);
+    const runBrowser = async () => {
+      const bridge = new PlaywrightPlatformBridge();
+      const unifiedId = `discord:${job.discordUserId}`;
+      try {
+        await bridge.launch(process.env.HEADLESS !== "false");
+        if (job.authMode === "bookmarklet" && job.bookmarkletCode) {
+          const captured = bookmarkletStore.consumeDecryptedPayload(job.bookmarkletCode, unifiedId);
+          if (!captured) {
+            await sendDm(job.discordUserId, `[${job.platform}] Bookmarklet session not captured or expired.`);
+            return;
+          }
+          await bridge.restoreBookmarkletSession(captured);
+        } else if (job.authMode === "credentials" && job.username && job.password) {
+          const loginRes = await bridge.loginWithCredentials({
+            platform: job.platform,
+            schoolName: job.school,
+            emailOrUsername: job.username,
+            password: job.password,
+            loginType: job.loginType ?? "normal"
+          });
+          if (!loginRes.ok) {
+            await sendDm(job.discordUserId, `[${job.platform}] ${loginRes.reason ?? "Login paused."}`);
+            return;
           }
         }
-      );
 
-      perfStore.recordAttempt({
-        id: job.jobId,
-        userId: unifiedId,
-        platform: job.platform,
-        subject: job.platform,
-        topic: `${job.platform} homework`,
-        questionPrompt: questions[0]?.prompt ?? "Completed session",
-        correctOnFirstTry: true,
-        neededCorrection: job.pacingMode === "interval",
-        timestamp: Date.now()
-      });
-    } finally {
-      await bridge.close();
+        const targetUrl = job.homeworkUrl ?? PLATFORM_BRIDGE_CONFIGS[job.platform].loginUrl;
+        await bridge.navigate(targetUrl);
+        const questions = await bridge.extractQuestions();
+        await runUrlHomeworkJob(
+          {
+            jobId: job.jobId,
+            homeworkUrl: targetUrl,
+            platform: job.platform,
+            pacingMode: job.pacingMode,
+            targetDurationMinutes: job.targetDurationMinutes,
+            questions
+          },
+          {
+            solver,
+            browser: bridge,
+            onProgress: async (ev) => {
+              await sendDm(job.discordUserId, `[${job.platform} | ${job.jobId}] ${ev.detail}`);
+            }
+          }
+        );
+
+        perfStore.recordAttempt({
+          id: job.jobId,
+          userId: unifiedId,
+          platform: job.platform,
+          subject: job.platform,
+          topic: `${job.platform} homework`,
+          questionPrompt: questions[0]?.prompt ?? "Completed session",
+          correctOnFirstTry: true,
+          neededCorrection: job.pacingMode === "interval",
+          timestamp: Date.now()
+        });
+      } finally {
+        await bridge.close();
+      }
+    };
+
+    if (deps.browserSemaphore) {
+      await deps.browserSemaphore.run(runBrowser);
+    } else {
+      await runBrowser();
     }
   });
 
@@ -487,12 +496,17 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
         : "normal") as LoginType;
 
       try {
+        const bookmarkletCode =
+          authMode === "bookmarklet"
+            ? bookmarkletStore.getLatestCodeForUser(unifiedId) ?? undefined
+            : undefined;
         const { job, position } = await queueManager.enqueue({
           discordUserId: interaction.user.id,
           platform,
           school,
           username,
           password,
+          bookmarkletCode,
           authMode,
           loginType,
           pacingMode,

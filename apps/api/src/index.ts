@@ -41,7 +41,8 @@ if (process.env.DISCORD_TOKEN) {
     teacher: runtime.revisionTeacher,
     paperGen: runtime.paperGenerator,
     solver: runtime.solver,
-    keyPool: runtime.keyPool
+    keyPool: runtime.keyPool,
+    browserSemaphore: runtime.browserSemaphore
   });
 }
 

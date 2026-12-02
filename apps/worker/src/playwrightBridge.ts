@@ -75,15 +75,37 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
   }
 
   /**
-   * Restores a bookmarklet-captured origin + session storage into the Playwright page.
+   * Restores a bookmarklet-captured origin, cookies, and session storage into the Playwright page.
    */
   async restoreBookmarkletSession(payloadJson: string): Promise<void> {
     const page = this.requirePage();
     const parsed = JSON.parse(payloadJson) as {
       origin?: string;
+      cookie?: string;
       storage?: Record<string, string>;
     };
     if (!parsed.origin) return;
+    if (parsed.cookie) {
+      const originUrl = new URL(parsed.origin);
+      const cookies = parsed.cookie
+        .split(";")
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((pair) => {
+          const idx = pair.indexOf("=");
+          return idx > 0
+            ? {
+                name: pair.slice(0, idx).trim(),
+                value: pair.slice(idx + 1).trim(),
+                url: originUrl.origin
+              }
+            : null;
+        })
+        .filter((c): c is { name: string; value: string; url: string } => Boolean(c));
+      if (cookies.length > 0) {
+        await page.context().addCookies(cookies);
+      }
+    }
     await page.goto(parsed.origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
     if (parsed.storage && Object.keys(parsed.storage).length > 0) {
       await page.evaluate((entries) => {

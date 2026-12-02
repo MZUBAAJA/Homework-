@@ -16,6 +16,7 @@ export interface BookmarkletSession {
 
 export class BookmarkletStore {
   private readonly sessions = new Map<string, BookmarkletSession>();
+  private readonly latestCodeByUser = new Map<string, string>();
 
   constructor(private readonly vault?: CredentialVault) {}
 
@@ -29,11 +30,16 @@ export class BookmarkletStore {
       expiresAt: now + BOOKMARKLET_TTL_MS
     };
     this.sessions.set(code, session);
+    this.latestCodeByUser.set(discordUserId, code);
     const cleanBase = baseUrl.replace(/\/$/, "");
     return {
       session,
       scriptText: `xjavascript:import('${cleanBase}/bm/${code}')`
     };
+  }
+
+  getLatestCodeForUser(discordUserId: string): string | null {
+    return this.latestCodeByUser.get(discordUserId) ?? null;
   }
 
   getActive(code: string, now = Date.now()): BookmarkletSession | null {
