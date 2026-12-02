@@ -29,7 +29,12 @@ export async function handlePrefixCommand(
   message: Message,
   store: GuildConfigStore,
   brandOpts: PanelBrandOptions = {},
-  extra?: { queueManager?: QueueManager; publicBaseUrl?: string; billing?: BillingManager }
+  extra?: {
+    queueManager?: QueueManager;
+    publicBaseUrl?: string;
+    billing?: BillingManager;
+    onPersist?: () => Promise<void>;
+  }
 ): Promise<boolean> {
   if (message.author.bot || !message.guild || !message.member) return false;
   const isBang = message.content.startsWith("!");
@@ -116,6 +121,7 @@ export async function handlePrefixCommand(
       return true;
     }
     const key = extra.billing.generateLicenceKey();
+    await extra.onPersist?.().catch(() => undefined);
     await message.author.send(`Generated single-use Premium Licence Key: \`${key}\``).catch(() => undefined);
     await message.reply("Generated a 128-bit licence key and sent it to your DMs.");
     return true;

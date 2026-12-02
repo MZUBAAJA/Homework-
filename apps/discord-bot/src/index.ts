@@ -198,7 +198,8 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
     await handlePrefixCommand(message, guildStore, brandOpts, {
       queueManager,
       publicBaseUrl,
-      billing
+      billing,
+      onPersist: deps.onPersist
     });
   });
 

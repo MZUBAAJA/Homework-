@@ -172,9 +172,17 @@ export function createAppRuntime(overrides?: {
     }, 30_000);
 
   const initPersistence = async () => {
+    let needsMigration = false;
     const encKeys = await db.getState<string>("keyPoolEnc");
     if (encKeys) {
       keyPool.loadSnapshot(JSON.parse(vault.decrypt(encKeys, "runtime|keyPool")));
+    } else {
+      const legacyKeys = await db.getState<ReturnType<KeyPool["exportSnapshot"]>>("keyPool");
+      if (legacyKeys) {
+        keyPool.loadSnapshot(legacyKeys);
+        await db.setState("keyPool", null);
+        needsMigration = true;
+      }
     }
 
     const savedAccounts = await db.getState<ReturnType<EncryptedAccountStore["exportState"]>>("accounts");
@@ -186,6 +194,13 @@ export function createAppRuntime(overrides?: {
     const encBilling = await db.getState<string>("billingEnc");
     if (encBilling) {
       billing.loadState(JSON.parse(vault.decrypt(encBilling, "runtime|billing")));
+    } else {
+      const legacyBilling = await db.getState<ReturnType<BillingManager["exportState"]>>("billing");
+      if (legacyBilling) {
+        billing.loadState(legacyBilling);
+        await db.setState("billing", null);
+        needsMigration = true;
+      }
     }
 
     const savedCards = await db.getState<ReturnType<FlashcardManager["exportState"]>>("flashcards");
@@ -193,6 +208,8 @@ export function createAppRuntime(overrides?: {
 
     const savedSchedules = await db.getState<ReturnType<WeeklyScheduleManager["exportState"]>>("schedules");
     if (savedSchedules) scheduleManager.loadState(savedSchedules);
+
+    if (needsMigration) await persistAll();
   };
 
   const persistAll = async () => {

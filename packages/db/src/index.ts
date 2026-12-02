@@ -62,20 +62,32 @@ export class MemoryStudyDatabase implements StudyDatabase {
 export class JsonFileStudyDatabase extends MemoryStudyDatabase {
   constructor(private readonly filePath: string) {
     super();
+    const loadFrom = (targetPath: string) => {
+      const raw = JSON.parse(fs.readFileSync(targetPath, "utf8")) as {
+        attempts?: HomeworkAttemptRecord[];
+        papers?: Record<string, GeneratedQuestionPaper[]>;
+        guilds?: Record<string, GuildConfig>;
+        state?: Record<string, unknown>;
+      };
+      if (Array.isArray(raw.attempts)) this.attempts = raw.attempts;
+      if (raw.papers) this.papers = new Map(Object.entries(raw.papers));
+      if (raw.guilds) this.guilds = new Map(Object.entries(raw.guilds));
+      if (raw.state) this.state = new Map(Object.entries(raw.state));
+    };
+
     if (fs.existsSync(this.filePath)) {
       try {
-        const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as {
-          attempts?: HomeworkAttemptRecord[];
-          papers?: Record<string, GeneratedQuestionPaper[]>;
-          guilds?: Record<string, GuildConfig>;
-          state?: Record<string, unknown>;
-        };
-        if (Array.isArray(raw.attempts)) this.attempts = raw.attempts;
-        if (raw.papers) this.papers = new Map(Object.entries(raw.papers));
-        if (raw.guilds) this.guilds = new Map(Object.entries(raw.guilds));
-        if (raw.state) this.state = new Map(Object.entries(raw.state));
-      } catch {
-        // Ignore corrupt file and start fresh
+        loadFrom(this.filePath);
+      } catch (err) {
+        const bakPath = `${this.filePath}.bak`;
+        if (fs.existsSync(bakPath)) {
+          console.warn(`Primary DB corrupt (${this.filePath}), recovering from .bak`);
+          loadFrom(bakPath);
+        } else {
+          throw new Error(
+            `Corrupt database file ${this.filePath} and no .bak recovery file found: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
       }
     }
   }
@@ -83,20 +95,29 @@ export class JsonFileStudyDatabase extends MemoryStudyDatabase {
   private flush(): void {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const tmpPath = `${this.filePath}.tmp`;
-    fs.writeFileSync(
-      tmpPath,
-      JSON.stringify(
-        {
-          attempts: this.attempts,
-          papers: Object.fromEntries(this.papers),
-          guilds: Object.fromEntries(this.guilds),
-          state: Object.fromEntries(this.state)
-        },
-        null,
-        2
-      ),
-      "utf8"
+    const bakPath = `${this.filePath}.bak`;
+    const serialized = JSON.stringify(
+      {
+        attempts: this.attempts,
+        papers: Object.fromEntries(this.papers),
+        guilds: Object.fromEntries(this.guilds),
+        state: Object.fromEntries(this.state)
+      },
+      null,
+      2
     );
+
+    const fd = fs.openSync(tmpPath, "w");
+    try {
+      fs.writeSync(fd, serialized, 0, "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    if (fs.existsSync(this.filePath)) {
+      fs.copyFileSync(this.filePath, bakPath);
+    }
     fs.renameSync(tmpPath, this.filePath);
   }
 
