@@ -15,6 +15,7 @@ import {
   buildWelcomePanel,
   type PanelBrandOptions
 } from "./panels.js";
+import type { BillingManager } from "@openstudy/billing";
 import type { QueueManager } from "./queueManager.js";
 import { buildTicketPanel } from "./ticketPanel.js";
 
@@ -28,7 +29,7 @@ export async function handlePrefixCommand(
   message: Message,
   store: GuildConfigStore,
   brandOpts: PanelBrandOptions = {},
-  extra?: { queueManager?: QueueManager; publicBaseUrl?: string }
+  extra?: { queueManager?: QueueManager; publicBaseUrl?: string; billing?: BillingManager }
 ): Promise<boolean> {
   if (message.author.bot || !message.guild || !message.member) return false;
   const isBang = message.content.startsWith("!");
@@ -41,6 +42,7 @@ export async function handlePrefixCommand(
     "adminrole",
     "staffrole",
     "premiumrole",
+    "genkey",
     "review",
     "faq",
     "queue",
@@ -101,6 +103,21 @@ export async function handlePrefixCommand(
     }
     store.update(message.guild.id, { staffRoleId: roleId });
     await message.reply(`Staff role set to <@&${roleId}>.`);
+    return true;
+  }
+
+  if (cmd === "genkey") {
+    if (!isAdmin(permCtx, cfg)) {
+      await message.reply("Only an admin or the server owner can generate licence keys.");
+      return true;
+    }
+    if (!extra?.billing) {
+      await message.reply("Billing manager is not attached.");
+      return true;
+    }
+    const key = extra.billing.generateLicenceKey();
+    await message.author.send(`Generated single-use Premium Licence Key: \`${key}\``).catch(() => undefined);
+    await message.reply("Generated a 128-bit licence key and sent it to your DMs.");
     return true;
   }
 

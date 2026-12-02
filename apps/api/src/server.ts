@@ -2,34 +2,32 @@ import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { loadAppConfig, MAX_INTERVAL_MINUTES, type LoginType, type PacingMode, type PlatformId } from "@openstudy/core";
-import { FleetClient, KeyPool } from "@openstudy/token-fleet";
 import {
-  FlashcardManager,
-  PerformanceStore,
-  QuestionPaperGenerator,
-  RevisionTeacher,
-  type FlashcardRating
-} from "@openstudy/tutor";
-import { WeeklyScheduleManager } from "@openstudy/worker";
-import { EncryptedAccountStore } from "./accountStore.js";
-import { extractClientIp, FreeTrialManager } from "./antiAlt.js";
-import { BookmarkletStore } from "./bookmarklet.js";
+  MAX_INTERVAL_MINUTES,
+  SUPPORTED_PLATFORMS,
+  type LoginType,
+  type PacingMode,
+  type PlatformId
+} from "@openstudy/core";
+import type { FlashcardRating } from "@openstudy/tutor";
+import { extractClientIp, type FreeTrialManager } from "./antiAlt.js";
+import type { BookmarkletStore } from "./bookmarklet.js";
 import {
   buildStudentOAuthUrl,
   createPkcePair,
   exchangeDiscordOAuthCode,
   exchangeStudentOAuthCode
 } from "./oauthProviders.js";
+import { createAppRuntime, type AppRuntime, type WebHomeworkJob } from "./runtime.js";
 import {
   applySecurityHeaders,
   issueCsrfToken,
   parseCookies,
-  SessionSigner,
   validateHomeworkUrl,
   verifyCsrf
 } from "./security.js";
-import { CredentialVault } from "./vault.js";
+
+export type { WebHomeworkJob };
 
 export interface ApiServerConfig {
   port: number;
@@ -42,18 +40,14 @@ export interface ApiServerConfig {
   googleClientSecret?: string;
   microsoftClientId?: string;
   microsoftClientSecret?: string;
+  mcpApiKey?: string;
   webPublicDir?: string;
 }
 
-export interface WebHomeworkJob {
-  jobId: string;
-  userId: string;
-  homeworkUrl: string;
-  platform: string;
-  pacingMode: PacingMode;
-  targetDurationMinutes: number;
-  status: "queued" | "running" | "completed" | "failed";
-  detail?: string;
+const VALID_PLATFORMS = new Set<string>(SUPPORTED_PLATFORMS.map((p) => p.id));
+
+function clampStr(val: unknown, maxLen = 500): string {
+  return typeof val === "string" ? val.trim().slice(0, maxLen) : "";
 }
 
 async function readJsonBody(req: http.IncomingMessage, maxBytes = 64 * 1024): Promise<Record<string, unknown>> {
@@ -73,6 +67,11 @@ class SlidingRateLimiter {
   private readonly hits = new Map<string, number[]>();
 
   allow(key: string, maxRequests = 60, windowMs = 60_000, now = Date.now()): boolean {
+    if (this.hits.size > 5_000) {
+      for (const [k, times] of this.hits.entries()) {
+        if (times.every((t) => now - t >= windowMs)) this.hits.delete(k);
+      }
+    }
     const list = (this.hits.get(key) ?? []).filter((t) => now - t < windowMs);
     if (list.length >= maxRequests) {
       this.hits.set(key, list);
@@ -87,39 +86,42 @@ class SlidingRateLimiter {
 export function createApiServer(
   config: ApiServerConfig,
   deps?: {
+    runtime?: AppRuntime;
     trialManager?: FreeTrialManager;
     bookmarklets?: BookmarkletStore;
     webJobExecutor?: (job: WebHomeworkJob) => Promise<void>;
     onTrialGranted?: (discordUserId: string, expiresAt: number) => Promise<void> | void;
   }
 ) {
-  const sessionSecret = config.sessionSecret ?? process.env.SESSION_SECRET ?? "";
-  const credentialKey = config.credentialKey ?? process.env.CREDENTIAL_ENCRYPTION_KEY ?? "";
-  const signer = new SessionSigner(sessionSecret);
-  const vault = new CredentialVault(credentialKey);
+  const runtime =
+    deps?.runtime ??
+    createAppRuntime({
+      sessionSecret: config.sessionSecret,
+      credentialKey: config.credentialKey
+    });
 
-  const trialManager = deps?.trialManager ?? new FreeTrialManager();
-  const bookmarklets = deps?.bookmarklets ?? new BookmarkletStore(vault);
-  const accountStore = new EncryptedAccountStore(vault);
-  const perfStore = new PerformanceStore();
-  const keyPool = new KeyPool();
-  if (process.env.NVIDIA_API_KEYS) keyPool.importFromText("nvidia", process.env.NVIDIA_API_KEYS);
-  if (process.env.GEMINI_API_KEYS) keyPool.importFromText("gemini", process.env.GEMINI_API_KEYS);
-  if (process.env.GROQ_API_KEYS) keyPool.importFromText("groq", process.env.GROQ_API_KEYS);
-  if (process.env.OPENAI_API_KEYS) keyPool.importFromText("openai", process.env.OPENAI_API_KEYS);
+  const {
+    appConfig,
+    signer,
+    flashcardManager,
+    revisionTeacher,
+    paperGenerator,
+    accountStore,
+    scheduleManager,
+    billing
+  } = runtime;
 
-  const fleetClient = new FleetClient(keyPool);
-  const appConfig = loadAppConfig();
-  const flashcardManager = new FlashcardManager(perfStore, fleetClient);
-  const revisionTeacher = new RevisionTeacher(fleetClient, perfStore);
-  const paperGenerator = new QuestionPaperGenerator(fleetClient, perfStore);
-  const scheduleManager = new WeeklyScheduleManager();
+  const trialManager = deps?.trialManager ?? runtime.trialManager;
+  const bookmarklets = deps?.bookmarklets ?? runtime.bookmarklets;
+  const webJobExecutor = deps?.webJobExecutor ?? runtime.executeWebJob;
+
   const oauthStates = new Map<
     string,
     { provider: "google" | "microsoft" | "discord"; verifier: string; expiresAt: number }
   >();
   const webJobs = new Map<string, WebHomeworkJob>();
   const rateLimiter = new SlidingRateLimiter();
+  const llmQuotaLimiter = new SlidingRateLimiter();
   const webDir = config.webPublicDir ?? path.resolve(process.cwd(), "apps/web/public");
   const isHttps = config.publicBaseUrl.startsWith("https://");
   const secureFlag = isHttps ? "; Secure" : "";
@@ -135,14 +137,25 @@ export function createApiServer(
     try {
       applySecurityHeaders(res);
       const url = new URL(req.url ?? "/", config.publicBaseUrl);
-      const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+      const clientIp = req.socket.remoteAddress ?? "unknown";
+
+      // Bookmarklet CORS preflight + POST from external study portals
+      if (url.pathname.startsWith("/bm/") && url.pathname.endsWith("/submit")) {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "content-type");
+        if (req.method === "OPTIONS") {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+      }
 
       if (
         (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) &&
-        !rateLimiter.allow(clientIp || "unknown", 100, 60_000)
+        !rateLimiter.allow(clientIp, 100, 60_000)
       ) {
-        sendJson(res, 429, { error: "Too many requests. Please slow down." });
-        return;
+        return sendJson(res, 429, { error: "Too many requests. Please slow down." });
       }
 
       const cookies = parseCookies(req.headers.cookie);
@@ -154,12 +167,11 @@ export function createApiServer(
       }
 
       if (url.pathname === "/health") {
-        sendJson(res, 200, { ok: true });
-        return;
+        return sendJson(res, 200, { ok: true });
       }
 
       if (url.pathname === "/api/me" && req.method === "GET") {
-        sendJson(res, 200, {
+        return sendJson(res, 200, {
           authenticated: Boolean(session),
           session,
           config: {
@@ -170,7 +182,6 @@ export function createApiServer(
             enabledPlatforms: appConfig.enabledPlatforms
           }
         });
-        return;
       }
 
       if (url.pathname === "/api/schedules" && req.method === "GET") {
@@ -183,18 +194,26 @@ export function createApiServer(
         const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
         const body = await readJsonBody(req).catch(() => null);
-        if (!body || typeof body.platform !== "string" || typeof body.timeUtc !== "string") {
-          return sendJson(res, 400, { error: "platform, dayOfWeek (0..6), and timeUtc (HH:MM) are required." });
+        const platform = clampStr(body?.platform, 40);
+        const timeUtc = clampStr(body?.timeUtc, 10);
+        if (!VALID_PLATFORMS.has(platform) || !timeUtc) {
+          return sendJson(res, 400, { error: "Valid platform, dayOfWeek (0..6), and timeUtc (HH:MM) are required." });
+        }
+        let homeworkUrl: string | undefined;
+        if (typeof body?.homeworkUrl === "string" && body.homeworkUrl.trim()) {
+          const check = validateHomeworkUrl(clampStr(body.homeworkUrl, 1000));
+          if (!check.ok) return sendJson(res, 400, { error: check.error });
+          homeworkUrl = check.url.toString();
         }
         try {
           const rule = scheduleManager.createRule({
             userId: session.userId,
-            platform: body.platform as PlatformId,
-            homeworkUrl: typeof body.homeworkUrl === "string" ? body.homeworkUrl : undefined,
-            dayOfWeek: Number(body.dayOfWeek ?? 1),
-            timeUtc: body.timeUtc,
-            pacingMode: body.pacingMode === "interval" ? "interval" : "instant",
-            targetDurationMinutes: Number(body.targetDurationMinutes ?? 30),
+            platform: platform as PlatformId,
+            homeworkUrl,
+            dayOfWeek: Number(body?.dayOfWeek ?? 1),
+            timeUtc,
+            pacingMode: body?.pacingMode === "interval" ? "interval" : "instant",
+            targetDurationMinutes: Math.min(Math.max(0, Number(body?.targetDurationMinutes ?? 30)), MAX_INTERVAL_MINUTES),
             enabled: true
           });
           return sendJson(res, 201, { schedule: rule });
@@ -205,16 +224,22 @@ export function createApiServer(
 
       if (url.pathname === "/api/tutor/revise" && req.method === "POST") {
         if (!session) return sendJson(res, 401, { error: "Authentication required." });
+        if (!billing.hasAccess(session.userId).allowed) {
+          return sendJson(res, 402, { error: "Premium or active 14-day Free Trial required." });
+        }
+        if (!llmQuotaLimiter.allow(`llm:${session.userId}`, 15, 60 * 60_000)) {
+          return sendJson(res, 429, { error: "Hourly AI study quota reached. Try again later." });
+        }
         const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
         const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
         try {
           const lesson = await revisionTeacher.teachImportantTopic({
             userId: session.userId,
-            chosenTopic: typeof body.chosenTopic === "string" ? body.chosenTopic : undefined,
-            chapterName: typeof body.chapterName === "string" ? body.chapterName : undefined,
-            referenceUrl: typeof body.referenceUrl === "string" ? body.referenceUrl : undefined,
-            gradeOrClass: typeof body.gradeOrClass === "string" ? body.gradeOrClass : undefined
+            chosenTopic: clampStr(body.chosenTopic, 200) || undefined,
+            chapterName: clampStr(body.chapterName, 200) || undefined,
+            referenceUrl: clampStr(body.referenceUrl, 500) || undefined,
+            gradeOrClass: clampStr(body.gradeOrClass, 60) || undefined
           });
           return sendJson(res, 200, lesson);
         } catch (err) {
@@ -224,19 +249,26 @@ export function createApiServer(
 
       if (url.pathname === "/api/papers/generate" && req.method === "POST") {
         if (!session) return sendJson(res, 401, { error: "Authentication required." });
+        if (!billing.hasAccess(session.userId).allowed) {
+          return sendJson(res, 402, { error: "Premium or active 14-day Free Trial required." });
+        }
+        if (!llmQuotaLimiter.allow(`llm:${session.userId}`, 15, 60 * 60_000)) {
+          return sendJson(res, 429, { error: "Hourly AI study quota reached. Try again later." });
+        }
         const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
         const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
-        const chapters =
-          typeof body.chapters === "string"
-            ? body.chapters.split(",").map((c) => c.trim()).filter(Boolean)
-            : [];
+        const chapters = clampStr(body.chapters, 400)
+          .split(",")
+          .map((c) => c.trim())
+          .filter(Boolean)
+          .slice(0, 10);
         try {
           const opts = {
             userId: session.userId,
-            subject: typeof body.subject === "string" ? body.subject : "Maths",
-            gradeOrClass: typeof body.gradeOrClass === "string" ? body.gradeOrClass : "Year 10",
-            schoolName: typeof body.schoolName === "string" ? body.schoolName : undefined,
+            subject: clampStr(body.subject, 80) || "Maths",
+            gradeOrClass: clampStr(body.gradeOrClass, 60) || "Year 10",
+            schoolName: clampStr(body.schoolName, 120) || undefined,
             chapters
           };
           const paper =
@@ -251,6 +283,12 @@ export function createApiServer(
 
       if (url.pathname === "/api/mcp" && req.method === "POST") {
         if (!appConfig.mcpEnabled) return sendJson(res, 404, { error: "MCP disabled in config.json." });
+        const authHeader = req.headers.authorization;
+        const expectedMcpKey = config.mcpApiKey ?? process.env.MCP_API_KEY;
+        const hasValidKey = Boolean(expectedMcpKey && authHeader === `Bearer ${expectedMcpKey}`);
+        if (!session && !hasValidKey) {
+          return sendJson(res, 401, { error: "MCP authentication required (Bearer token or session)." });
+        }
         const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
         if (body.method === "tools/list") {
           return sendJson(res, 200, {
@@ -280,10 +318,16 @@ export function createApiServer(
 
       if (url.pathname === "/api/flashcards/generate" && req.method === "POST") {
         if (!session) return sendJson(res, 401, { error: "Authentication required." });
+        if (!billing.hasAccess(session.userId).allowed) {
+          return sendJson(res, 402, { error: "Premium or active 14-day Free Trial required." });
+        }
+        if (!llmQuotaLimiter.allow(`llm:${session.userId}`, 15, 60 * 60_000)) {
+          return sendJson(res, 429, { error: "Hourly AI study quota reached. Try again later." });
+        }
         const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
         const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
-        const topic = typeof body.topic === "string" ? body.topic : undefined;
+        const topic = clampStr(body.topic, 200) || undefined;
         const cards = await flashcardManager.generateForUser(session.userId, topic);
         return sendJson(res, 201, { cards });
       }
@@ -293,7 +337,7 @@ export function createApiServer(
         const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
         const body = await readJsonBody(req).catch(() => null);
-        const cardId = typeof body?.cardId === "string" ? body.cardId : "";
+        const cardId = clampStr(body?.cardId, 40);
         const rating = Number(body?.rating);
         if (!cardId || ![0, 1, 2, 3].includes(rating)) {
           return sendJson(res, 400, { error: "cardId and rating (0..3) are required." });
@@ -313,24 +357,22 @@ export function createApiServer(
         const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
         const body = await readJsonBody(req).catch(() => null);
-        if (
-          !body ||
-          typeof body.platform !== "string" ||
-          typeof body.emailOrUsername !== "string" ||
-          typeof body.password !== "string"
-        ) {
-          return sendJson(res, 400, { error: "platform, emailOrUsername, and password are required." });
+        const platform = clampStr(body?.platform, 40);
+        const emailOrUsername = clampStr(body?.emailOrUsername, 200);
+        const password = clampStr(body?.password, 300);
+        if (!VALID_PLATFORMS.has(platform) || !emailOrUsername || !password) {
+          return sendJson(res, 400, { error: "Valid platform, emailOrUsername, and password are required." });
         }
         const loginType = (
-          ["normal", "google", "microsoft"].includes(String(body.loginType)) ? body.loginType : "normal"
+          ["normal", "google", "microsoft"].includes(String(body?.loginType)) ? body?.loginType : "normal"
         ) as LoginType;
         try {
           const saved = accountStore.save({
             userId: session.userId,
-            platform: body.platform as PlatformId,
-            schoolName: typeof body.schoolName === "string" ? body.schoolName.trim() || undefined : undefined,
-            emailOrUsername: body.emailOrUsername,
-            password: body.password,
+            platform: platform as PlatformId,
+            schoolName: clampStr(body?.schoolName, 120) || undefined,
+            emailOrUsername,
+            password,
             loginType
           });
           return sendJson(res, 201, {
@@ -351,15 +393,19 @@ export function createApiServer(
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
 
         const body = await readJsonBody(req).catch(() => null);
-        if (!body || typeof body.homeworkUrl !== "string") {
-          return sendJson(res, 400, { error: "homeworkUrl is required." });
-        }
-        const urlCheck = validateHomeworkUrl(body.homeworkUrl);
+        const rawUrl = clampStr(body?.homeworkUrl, 1000);
+        if (!rawUrl) return sendJson(res, 400, { error: "homeworkUrl is required." });
+        const urlCheck = validateHomeworkUrl(rawUrl);
         if (!urlCheck.ok) return sendJson(res, 400, { error: urlCheck.error });
 
-        const pacingMode: PacingMode = body.pacingMode === "interval" ? "interval" : "instant";
+        const platform = clampStr(body?.platform, 40) || "auto";
+        if (platform !== "auto" && !VALID_PLATFORMS.has(platform)) {
+          return sendJson(res, 400, { error: "Unsupported platform." });
+        }
+
+        const pacingMode: PacingMode = body?.pacingMode === "interval" ? "interval" : "instant";
         const targetDurationMinutes =
-          pacingMode === "interval" ? Number(body.targetDurationMinutes ?? 30) : 0;
+          pacingMode === "interval" ? Number(body?.targetDurationMinutes ?? 30) : 0;
         if (
           pacingMode === "interval" &&
           (!Number.isFinite(targetDurationMinutes) ||
@@ -373,25 +419,21 @@ export function createApiServer(
           jobId: crypto.randomUUID().slice(0, 12),
           userId: session.userId,
           homeworkUrl: urlCheck.url.toString(),
-          platform: typeof body.platform === "string" ? body.platform : "auto",
+          platform,
           pacingMode,
           targetDurationMinutes,
-          status: "queued"
+          status: "running"
         };
         webJobs.set(job.jobId, job);
 
-        if (deps?.webJobExecutor) {
-          job.status = "running";
-          void deps
-            .webJobExecutor(job)
-            .then(() => {
-              job.status = "completed";
-            })
-            .catch((err) => {
-              job.status = "failed";
-              job.detail = err instanceof Error ? err.message : "Execution failed";
-            });
-        }
+        void webJobExecutor(job)
+          .then(() => {
+            job.status = "completed";
+          })
+          .catch((err) => {
+            job.status = "failed";
+            job.detail = err instanceof Error ? err.message : "Execution failed";
+          });
 
         return sendJson(res, 201, job);
       }
@@ -437,7 +479,6 @@ export function createApiServer(
         return;
       }
 
-      // OAuth Callback (Google, Microsoft)
       if (
         (url.pathname === "/auth/google/callback" || url.pathname === "/auth/microsoft/callback") &&
         req.method === "GET"
@@ -482,7 +523,6 @@ export function createApiServer(
         return;
       }
 
-      // Discord OAuth2 Callback -> Verified Discord ID from /users/@me (never trusts ?uid=) -> 14-day Free Trial
       if (url.pathname === "/auth/discord/callback" && req.method === "GET") {
         const state = url.searchParams.get("state") ?? "";
         const code = url.searchParams.get("code") ?? "";
@@ -508,7 +548,8 @@ export function createApiServer(
           return;
         }
 
-        const result = await trialManager.claimTrial(discordUser.id, clientIp);
+        const unifiedUserId = `discord:${discordUser.id}`;
+        const result = await trialManager.claimTrial(unifiedUserId, clientIp);
         if (!result.allowed || !result.trial) {
           res.writeHead(403, { "content-type": "text/plain" });
           res.end(result.reason ?? "Free trial denied.");
@@ -520,7 +561,7 @@ export function createApiServer(
         }
 
         const token = signer.sign({
-          userId: `discord:${discordUser.id}`,
+          userId: unifiedUserId,
           role: "user",
           provider: "discord",
           exp: Date.now() + 7 * 24 * 60 * 60 * 1000
@@ -533,7 +574,6 @@ export function createApiServer(
         return;
       }
 
-      // Bookmarklet capture submit (single-use, encrypted at rest)
       if (url.pathname.startsWith("/bm/") && url.pathname.endsWith("/submit") && req.method === "POST") {
         const code = url.pathname.slice(4, -"/submit".length);
         const body = await readJsonBody(req).catch(() => null);
@@ -545,7 +585,6 @@ export function createApiServer(
         return sendJson(res, 200, { ok: true });
       }
 
-      // Bookmarklet loader script (5-minute TTL, single-use)
       if (url.pathname.startsWith("/bm/") && req.method === "GET") {
         const code = url.pathname.slice(4);
         const bmSession = bookmarklets.getActive(code);
@@ -562,7 +601,6 @@ export function createApiServer(
         return;
       }
 
-      // Serve static web UI files cleanly
       const staticFile =
         url.pathname === "/styles.css"
           ? "styles.css"
@@ -595,5 +633,5 @@ export function createApiServer(
     }
   });
 
-  return { server, trialManager, bookmarklets, signer, flashcardManager };
+  return { server, runtime, trialManager, bookmarklets, signer, flashcardManager };
 }

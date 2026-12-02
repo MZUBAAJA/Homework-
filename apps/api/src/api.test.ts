@@ -142,12 +142,13 @@ describe("BillingManager (Free vs Paywall + Licence Keys)", () => {
 });
 
 describe("API Server Security Smoke Check", () => {
-  it("serves /health and /api/me with CSP/XSS security headers and rejects unauthenticated POST /api/homework/submit", async () => {
-    const { server } = createApiServer({
+  it("serves /health and /api/me with CSP/XSS security headers, enforces MCP auth & bookmarklet CORS", async () => {
+    const { server, bookmarklets } = createApiServer({
       port: 0,
       publicBaseUrl: "http://127.0.0.1",
       sessionSecret: "smoke-test-session-secret-32-chars-min",
-      credentialKey: "smoke-test-vault-secret-32-chars-min!"
+      credentialKey: "smoke-test-vault-secret-32-chars-min!",
+      mcpApiKey: "mcp-secret-token-123"
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const port = (server.address() as { port: number }).port;
@@ -166,14 +167,45 @@ describe("API Server Security Smoke Check", () => {
       expect(me.config.mcpEnabled).toBe(true);
       expect(me.config.enabledPlatforms.length).toBeGreaterThanOrEqual(13);
 
+      // MCP rejects unauthenticated calls
+      const unauthMcp = await fetch(`http://127.0.0.1:${port}/api/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+      });
+      expect(unauthMcp.status).toBe(401);
+
       const mcp = (await (
         await fetch(`http://127.0.0.1:${port}/api/mcp`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            authorization: "Bearer mcp-secret-token-123"
+          },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
         })
       ).json()) as { result: { tools: Array<{ name: string }> } };
       expect(mcp.result.tools.map((t) => t.name)).toContain("list_platforms");
+
+      // Bookmarklet CORS preflight + single-use submit
+      const { session } = bookmarklets.create("discord:u1", "century", `http://127.0.0.1:${port}`);
+      const optRes = await fetch(`http://127.0.0.1:${port}/bm/${session.code}/submit`, { method: "OPTIONS" });
+      expect(optRes.status).toBe(204);
+      expect(optRes.headers.get("access-control-allow-origin")).toBe("*");
+
+      const sub1 = await fetch(`http://127.0.0.1:${port}/bm/${session.code}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ origin: "https://app.century.tech", storage: { token: "abc" } })
+      });
+      expect(sub1.status).toBe(200);
+
+      const sub2 = await fetch(`http://127.0.0.1:${port}/bm/${session.code}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ origin: "https://app.century.tech" })
+      });
+      expect(sub2.status).toBe(410); // single-use enforced
 
       const unauth = await fetch(`http://127.0.0.1:${port}/api/homework/submit`, {
         method: "POST",
