@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { EncryptedAccountStore } from "./accountStore.js";
+import { FREE_TRIAL_DAYS, FreeTrialManager } from "./antiAlt.js";
+import { BillingManager } from "./billing.js";
+import { createApiServer } from "./server.js";
+import { BookmarkletStore } from "./bookmarklet.js";
+import { buildStudentOAuthUrl } from "./oauthProviders.js";
+import { issueCsrfToken, SessionSigner, validateHomeworkUrl, verifyCsrf } from "./security.js";
+import { CredentialVault } from "./vault.js";
+
+describe("CredentialVault", () => {
+  it("encrypts and decrypts credentials with salted scrypt + AES-256-GCM (v1)", () => {
+    const vault = new CredentialVault("super-secret-open-source-env-key");
+    const enc1 = vault.encrypt("studentPassword123!");
+    const enc2 = vault.encrypt("studentPassword123!");
+    expect(enc1.startsWith("v1.")).toBe(true);
+    expect(enc1).not.toBe(enc2); // random salt + IV per record
+    expect(enc1).not.toContain("studentPassword123");
+    expect(vault.decrypt(enc1)).toBe("studentPassword123!");
+    expect(vault.decrypt(enc2)).toBe("studentPassword123!");
+  });
+});
+
+describe("FreeTrialManager (Anti-Alt & VPN Block)", () => {
+  it("blocks VPNs/hosting, allows residential/mobile ISP, blocks alts on same IP, and grants 14 days", async () => {
+    const mgr = new FreeTrialManager(async (ip) => {
+      if (ip === "1.1.1.1") {
+        return { ip, isVpnOrProxy: true, isHostingOrDatacenter: false, isMobileOrResidentialIsp: false };
+      }
+      return { ip, isVpnOrProxy: false, isHostingOrDatacenter: false, isMobileOrResidentialIsp: true, isp: "BT" };
+    });
+
+    const vpnAttempt = await mgr.claimTrial("user-1", "1.1.1.1", 10_000);
+    expect(vpnAttempt.allowed).toBe(false);
+    expect(vpnAttempt.reason).toContain("VPN");
+
+    const okAttempt = await mgr.claimTrial("user-1", "86.10.20.30", 10_000);
+    expect(okAttempt.allowed).toBe(true);
+    expect(okAttempt.trial?.expiresAt).toBe(10_000 + FREE_TRIAL_DAYS * 86_400_000);
+
+    const altAttempt = await mgr.claimTrial("user-2-alt", "86.10.20.30", 20_000);
+    expect(altAttempt.allowed).toBe(false);
+    expect(altAttempt.reason).toContain("Alt detection");
+  });
+});
+
+describe("BookmarkletStore", () => {
+  it("creates 5-minute TTL bookmarklet and expires cleanly", () => {
+    const store = new BookmarkletStore();
+    const { session, scriptText } = store.create("u1", "bedrock", "https://example.com", 1_000);
+    expect(scriptText).toContain(`xjavascript:import('https://example.com/bm/${session.code}')`);
+    expect(store.getActive(session.code, 2_000)).not.toBeNull();
+    expect(store.getActive(session.code, 1_000 + 5 * 60 * 1000)).toBeNull();
+  });
+});
+
+describe("Zero-Trust Security & Student OAuth", () => {
+  it("signs/verifies HttpOnly session tokens, checks CSRF, and blocks SSRF URLs", () => {
+    const signer = new SessionSigner("test-session-secret-123456");
+    const token = signer.sign({
+      userId: "google:student@school.ac.uk",
+      email: "student@school.ac.uk",
+      role: "user",
+      provider: "google",
+      exp: Date.now() + 60_000
+    });
+    expect(signer.verify(token)?.email).toBe("student@school.ac.uk");
+    expect(signer.verify(`${token}tampered`)).toBeNull();
+
+    const csrf = issueCsrfToken();
+    expect(verifyCsrf(csrf, csrf)).toBe(true);
+    expect(verifyCsrf(csrf, "wrong")).toBe(false);
+
+    expect(validateHomeworkUrl("http://127.0.0.1:8080/admin").ok).toBe(false);
+    expect(validateHomeworkUrl("file:///etc/passwd").ok).toBe(false);
+    expect(validateHomeworkUrl("https://www.sparxmaths.uk/student").ok).toBe(true);
+  });
+
+  it("builds Google and Microsoft student OAuth URLs", () => {
+    const g = buildStudentOAuthUrl("google", "st1", {
+      publicBaseUrl: "https://study.example.com",
+      googleClientId: "g-cid"
+    });
+    const ms = buildStudentOAuthUrl("microsoft", "st2", {
+      publicBaseUrl: "https://study.example.com",
+      microsoftClientId: "m-cid"
+    });
+    expect(g).toContain("accounts.google.com");
+    expect(ms).toContain("login.microsoftonline.com");
+  });
+});
+
+describe("EncryptedAccountStore", () => {
+  it("encrypts student email/password at rest, masks email in listings, and decrypts only for worker", () => {
+    const vault = new CredentialVault("test-vault-secret-123456");
+    const store = new EncryptedAccountStore(vault);
+    const saved = store.save({
+      userId: "u1",
+      platform: "maths",
+      schoolName: "Lake Road Academy",
+      emailOrUsername: "alex.student@gmail.com",
+      password: "RealStudentPassword!",
+      loginType: "google"
+    });
+
+    const list = store.listForUser("u1");
+    expect(list.length).toBe(1);
+    expect(list[0]?.maskedEmail).toBe("al***@gmail.com");
+    expect(JSON.stringify(list)).not.toContain("RealStudentPassword!");
+
+    const decrypted = store.decryptForWorker("u1", saved.id);
+    expect(decrypted?.password).toBe("RealStudentPassword!");
+    expect(decrypted?.schoolName).toBe("Lake Road Academy");
+  });
+});
+
+describe("BillingManager (Free vs Paywall + Licence Keys)", () => {
+  it("supports free mode, paywall lock, trial access, and licence key redemption", async () => {
+    const freeMgr = new BillingManager({
+      mode: "free",
+      enabledMethods: ["ticket"],
+      priceLabel: "Free"
+    });
+    expect(freeMgr.hasAccess("anyone")).toEqual({ allowed: true, reason: "free_mode" });
+
+    const payMgr = new BillingManager({
+      mode: "paywall",
+      enabledMethods: ["stripe", "crypto", "upi", "ticket"],
+      priceLabel: "£10 once"
+    });
+    expect(payMgr.hasAccess("u1")).toEqual({ allowed: false, reason: "locked" });
+
+    const key = payMgr.generateLicenceKey();
+    expect(payMgr.redeemLicenceKey("u1", key)).toBe(true);
+    expect(payMgr.hasAccess("u1")).toEqual({ allowed: true, reason: "premium" });
+    expect(payMgr.redeemLicenceKey("u2", key)).toBe(false); // single-use
+  });
+});
+
+describe("API Server Security Smoke Check", () => {
+  it("serves /health and /api/me with CSP/XSS security headers and rejects unauthenticated POST /api/homework/submit", async () => {
+    const { server } = createApiServer({ port: 0, publicBaseUrl: "http://127.0.0.1" });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const health = await fetch(`http://127.0.0.1:${port}/health`);
+      expect(health.status).toBe(200);
+      expect(health.headers.get("x-frame-options")).toBe("DENY");
+      expect(health.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(health.headers.get("content-security-policy")).toContain("default-src 'self'");
+
+      const unauth = await fetch(`http://127.0.0.1:${port}/api/homework/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ homeworkUrl: "https://www.sparxmaths.uk" })
+      });
+      expect(unauth.status).toBe(401);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { createDatabaseFromEnv, MemoryStudyDatabase, MongoStudyDatabase, SupabaseStudyDatabase } from "./index.js";
+
+describe("@senai/db adapters", () => {
+  it("stores and lists attempts, papers, and guild configs in MemoryStudyDatabase", async () => {
+    const db = new MemoryStudyDatabase();
+    await db.saveAttempt({
+      id: "a1",
+      userId: "u1",
+      platform: "maths",
+      subject: "Maths",
+      topic: "Fractions",
+      questionPrompt: "1/2 + 1/3",
+      correctOnFirstTry: true,
+      neededCorrection: false,
+      timestamp: 1000
+    });
+    expect((await db.listAttempts("u1")).length).toBe(1);
+
+    await db.saveGuildConfig({ guildId: "g1", ticketChannelId: "t1" });
+    expect((await db.getGuildConfig("g1"))?.ticketChannelId).toBe("t1");
+  });
+
+  it("calls Supabase REST API with service role headers", async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    const sb = new SupabaseStudyDatabase("https://proj.supabase.co", "sb-secret", async (url, init) => {
+      calls.push({ url: String(url), method: init?.method ?? "GET" });
+      return new Response("[]", { status: 200 });
+    });
+
+    await sb.listAttempts("u1");
+    expect(calls[0]?.url).toContain("https://proj.supabase.co/rest/v1/homework_attempts");
+    expect(calls[0]?.method).toBe("GET");
+  });
+
+  it("selects database adapter from env", () => {
+    expect(createDatabaseFromEnv({})).toBeInstanceOf(MemoryStudyDatabase);
+    expect(
+      createDatabaseFromEnv({ SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "k" })
+    ).toBeInstanceOf(SupabaseStudyDatabase);
+    expect(createDatabaseFromEnv({ MONGODB_URI: "mongodb://127.0.0.1:27017" })).toBeInstanceOf(
+      MongoStudyDatabase
+    );
+  });
+});

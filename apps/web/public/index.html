@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenStudy - Open-Source Homework, Revision &amp; Past Papers</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span>OpenStudy</span>
+        <span class="badge">OPEN SOURCE</span>
+      </div>
+      <nav class="nav" aria-label="Primary">
+        <button type="button" data-tab="dashboard" class="active">Homework URL</button>
+        <button type="button" data-tab="login">Student Login</button>
+        <button type="button" data-tab="papers">Past Papers</button>
+        <button type="button" data-tab="revision">Revision Teacher</button>
+        <button type="button" data-tab="security">Privacy &amp; Terms</button>
+      </nav>
+    </header>
+
+    <main class="container">
+      <section class="hero">
+        <h1>Open-Source Homework Queue, Revision &amp; Past Papers</h1>
+        <p>
+          Paste the exact URL where your homework is given, connect your student Google or Microsoft
+          account, and let the humanized AI queue complete it on Instant mode or a custom interval
+          up to 2 hours 30 minutes with live Discord DM updates.
+        </p>
+        <div class="pill-list" id="platform-pills"></div>
+      </section>
+
+      <!-- TAB 1: DIRECT HOMEWORK URL RUNNER -->
+      <section id="tab-dashboard" class="grid">
+        <div class="card">
+          <h2>Run Homework Directly from URL</h2>
+          <p class="muted">
+            Paste the URL of the page where your homework is given. Our worker navigates there
+            directly, ignores AI traps on the question paper, and writes naturally without hyphens
+            or emojis.
+          </p>
+          <form id="homework-form">
+            <label for="hw-url">Homework Page URL</label>
+            <input
+              id="hw-url"
+              name="homeworkUrl"
+              type="url"
+              required
+              placeholder="https://www.sparxmaths.uk/student/..."
+            />
+
+            <label for="hw-platform">Platform (auto-detected if left on Auto)</label>
+            <select id="hw-platform" name="platform">
+              <option value="auto">Auto-detect from URL</option>
+              <option value="maths">Sparx Maths</option>
+              <option value="reader">Sparx Reader</option>
+              <option value="science">Sparx Science</option>
+              <option value="languagenut">LanguageNut</option>
+              <option value="bedrock">Bedrock Learning</option>
+              <option value="educake">Educake</option>
+              <option value="century">Century Tech</option>
+              <option value="mathswatch">MathsWatch</option>
+              <option value="carousel">Carousel</option>
+              <option value="drfrost">DrFrost Maths</option>
+              <option value="tassomai">Tassomai</option>
+              <option value="sentencebuilders">SentenceBuilders</option>
+              <option value="activehub">ActiveHub</option>
+            </select>
+
+            <label for="hw-login-type">Student Login Method</label>
+            <select id="hw-login-type" name="loginType">
+              <option value="google">Google Student Email (OAuth)</option>
+              <option value="microsoft">Microsoft 365 Student Email (OAuth)</option>
+              <option value="normal">Platform Username &amp; Password (AES-256 Vault)</option>
+              <option value="bookmarklet">One-Time Bookmarklet Session (5m TTL)</option>
+            </select>
+
+            <label for="hw-pacing">Completion Speed</label>
+            <select id="hw-pacing" name="pacingMode">
+              <option value="instant">Instant (immediate human-like cadence)</option>
+              <option value="interval">Custom Time Interval (max 2h 30m / 150 mins)</option>
+            </select>
+
+            <div id="interval-box" class="hidden">
+              <label for="hw-minutes">Target Duration in Minutes (1 to 150)</label>
+              <input id="hw-minutes" name="targetDurationMinutes" type="number" min="1" max="150" value="30" />
+            </div>
+
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary">Join Homework Queue</button>
+            </div>
+          </form>
+          <div id="hw-status" class="status-box hidden"></div>
+        </div>
+
+        <div class="card">
+          <h2>Session &amp; Zero-Trust Status</h2>
+          <p class="muted">
+            All requests are verified server-side via HttpOnly signed cookies and CSRF tokens.
+            Client-supplied user IDs or roles are never trusted.
+          </p>
+          <div id="session-info" class="status-box">Checking session...</div>
+        </div>
+      </section>
+
+      <!-- TAB 2: STUDENT LOGIN & ENCRYPTED CREDENTIALS -->
+      <section id="tab-login" class="grid hidden">
+        <div class="card">
+          <h2>Save Homework Account (AES-256 Encrypted)</h2>
+          <p class="muted">
+            Enter your school name, student Gmail/email, and password so the AI worker can log
+            into your homework platform. Credentials are encrypted with AES-256-GCM at rest.
+          </p>
+          <form id="account-form">
+            <label for="acc-platform">Platform</label>
+            <select id="acc-platform" name="platform">
+              <option value="maths">Sparx Maths</option>
+              <option value="reader">Sparx Reader</option>
+              <option value="science">Sparx Science</option>
+              <option value="languagenut">LanguageNut</option>
+              <option value="bedrock">Bedrock Learning</option>
+              <option value="educake">Educake</option>
+              <option value="century">Century Tech</option>
+              <option value="mathswatch">MathsWatch</option>
+              <option value="carousel">Carousel</option>
+              <option value="drfrost">DrFrost Maths</option>
+              <option value="tassomai">Tassomai</option>
+              <option value="sentencebuilders">SentenceBuilders</option>
+              <option value="activehub">ActiveHub</option>
+            </select>
+
+            <label for="acc-school">School Name (required for Sparx)</label>
+            <input id="acc-school" name="schoolName" type="text" placeholder="Lake Road Academy" />
+
+            <label for="acc-email">Gmail / Student Email / Username</label>
+            <input id="acc-email" name="emailOrUsername" type="text" required placeholder="student@school.ac.uk" />
+
+            <label for="acc-password">Password</label>
+            <input id="acc-password" name="password" type="password" required placeholder="••••••••" />
+
+            <label for="acc-login-type">Platform Login Form Type</label>
+            <select id="acc-login-type" name="loginType">
+              <option value="google">Google (Gmail / School Workspace)</option>
+              <option value="microsoft">Microsoft (School 365)</option>
+              <option value="normal">Normal (Platform Username/Password)</option>
+            </select>
+
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary">Encrypt &amp; Save Account</button>
+            </div>
+          </form>
+          <div id="acc-status" class="status-box hidden"></div>
+        </div>
+
+        <div class="card">
+          <h2>Web Session &amp; 14-Day Free Trial</h2>
+          <p class="muted">
+            Sign in to your OpenStudy dashboard or verify via Discord on home Wi-Fi / mobile ISP
+            data (VPNs blocked) to unlock your 14-day free trial.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="/auth/google/start">Sign in with Google</a>
+            <a class="btn btn-primary" href="/auth/microsoft/start">Sign in with Microsoft</a>
+            <a class="btn" href="/auth/discord/start">Verify Discord (14-Day Free Trial)</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PAST PAPERS & SAMPLE EXAMS -->
+      <section id="tab-papers" class="card hidden">
+        <h2>Preparatory Question Paper &amp; Full Exam Sample Paper</h2>
+        <p class="muted">
+          Searches for past papers from your school &amp; grade first (falling back to nearby
+          schools by topic &amp; chapter), or generates a full exam-mode sample paper from your
+          previous homework and tests.
+        </p>
+        <form id="paper-form">
+          <label for="paper-grade">Grade / Class (e.g. Year 10, Grade 9, GCSE)</label>
+          <input id="paper-grade" name="gradeOrClass" type="text" required placeholder="Year 10 / GCSE" />
+
+          <label for="paper-school">School Name</label>
+          <input id="paper-school" name="schoolName" type="text" placeholder="Lake Road Academy" />
+
+          <label for="paper-subject">Subject</label>
+          <input id="paper-subject" name="subject" type="text" required placeholder="Maths" />
+
+          <label for="paper-chapters">Topics / Chapters (comma separated)</label>
+          <input id="paper-chapters" name="chapters" type="text" placeholder="Quadratic Equations, Trigonometry" />
+
+          <label for="paper-mode">Paper Mode</label>
+          <select id="paper-mode" name="paperMode">
+            <option value="prep">School Prep Question Paper (School + Nearby Search)</option>
+            <option value="sample">Full Exam-Mode Sample Paper (Sections A, B, C + Mark Scheme)</option>
+          </select>
+
+          <div class="btn-row">
+            <button type="submit" id="gen-paper-btn" class="btn btn-primary">
+              Generate Paper
+            </button>
+          </div>
+        </form>
+        <div id="paper-output" class="status-box hidden"></div>
+      </section>
+
+      <!-- TAB 4: REVISION TEACHER (ELI5 + REAL LIFE EXAMPLES) -->
+      <section id="tab-revision" class="card hidden">
+        <h2>Easy Revision Teacher (Like You're 5 + Real-Life Examples)</h2>
+        <p class="muted">
+          Scans your past homework automatically, or enter any topic, chapter name, or study link
+          to get simple notes with real-life examples.
+        </p>
+        <form id="revision-form">
+          <label for="rev-topic">Topic or Chapter Name (leave blank to auto-pick from past homework)</label>
+          <input id="rev-topic" name="chosenTopic" type="text" placeholder="Photosynthesis or Chapter 4: Quadratics" />
+
+          <label for="rev-link">Optional Study Link</label>
+          <input id="rev-link" name="referenceUrl" type="url" placeholder="https://..." />
+
+          <div class="btn-row">
+            <button type="submit" class="btn btn-primary">Teach Me Simply</button>
+          </div>
+        </form>
+        <div id="revision-output" class="status-box">
+          Enter a topic, chapter, or link above, or use /revise in Discord.
+        </div>
+      </section>
+
+      <!-- TAB 5: SECURITY, PRIVACY & TERMS -->
+      <section id="tab-security" class="grid hidden">
+        <div class="card">
+          <h2>Zero-Trust Security Architecture</h2>
+          <p class="muted">
+            Signed HttpOnly session cookies, strict CSRF double-submit verification, Content
+            Security Policy headers, SSRF URL filtering, AES-256-GCM credential encryption, and
+            VPN/alt blocking on free trials.
+          </p>
+        </div>
+        <div class="card">
+          <h2>Open-Source &amp; No Secrets</h2>
+          <p class="muted">
+            MIT licensed. All API keys (NVIDIA, Gemini, Groq, OpenAI) and OAuth secrets live in
+            your own .env file and are never hardcoded in the repository.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>

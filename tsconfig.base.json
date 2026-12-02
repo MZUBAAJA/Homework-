@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "noUncheckedIndexedAccess": true,
+    "baseUrl": ".",
+    "paths": {
+      "@senai/core": ["packages/core/src/index.ts"],
+      "@senai/db": ["packages/db/src/index.ts"],
+      "@senai/token-fleet": ["packages/token-fleet/src/index.ts"],
+      "@senai/solver": ["packages/solver/src/index.ts"],
+      "@senai/tutor": ["packages/tutor/src/index.ts"],
+      "@senai/billing": ["apps/api/src/billing.ts"]
+    }
+  },
+  "include": ["packages/*/src/**/*.ts", "apps/*/src/**/*.ts"],
+  "exclude": ["node_modules", "rea"]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@senai/discord-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --experimental-strip-types src/index.ts"
+  },
+  "dependencies": {
+    "@senai/core": "*",
+    "@senai/solver": "*",
+    "@senai/token-fleet": "*",
+    "@senai/tutor": "*",
+    "discord.js": "^14.18.0"
+  }
+}
