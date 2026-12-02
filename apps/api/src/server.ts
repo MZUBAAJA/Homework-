@@ -2,9 +2,16 @@ import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { MAX_INTERVAL_MINUTES, type LoginType, type PacingMode, type PlatformId } from "@senai/core";
+import { loadAppConfig, MAX_INTERVAL_MINUTES, type LoginType, type PacingMode, type PlatformId } from "@senai/core";
 import { FleetClient, KeyPool } from "@senai/token-fleet";
-import { FlashcardManager, PerformanceStore, type FlashcardRating } from "@senai/tutor";
+import {
+  FlashcardManager,
+  PerformanceStore,
+  QuestionPaperGenerator,
+  RevisionTeacher,
+  type FlashcardRating
+} from "@senai/tutor";
+import { WeeklyScheduleManager } from "@senai/worker";
 import { EncryptedAccountStore } from "./accountStore.js";
 import { extractClientIp, FreeTrialManager } from "./antiAlt.js";
 import { BookmarkletStore } from "./bookmarklet.js";
@@ -101,7 +108,12 @@ export function createApiServer(
   if (process.env.GROQ_API_KEYS) keyPool.importFromText("groq", process.env.GROQ_API_KEYS);
   if (process.env.OPENAI_API_KEYS) keyPool.importFromText("openai", process.env.OPENAI_API_KEYS);
 
-  const flashcardManager = new FlashcardManager(perfStore, new FleetClient(keyPool));
+  const fleetClient = new FleetClient(keyPool);
+  const appConfig = loadAppConfig();
+  const flashcardManager = new FlashcardManager(perfStore, fleetClient);
+  const revisionTeacher = new RevisionTeacher(fleetClient, perfStore);
+  const paperGenerator = new QuestionPaperGenerator(fleetClient, perfStore);
+  const scheduleManager = new WeeklyScheduleManager();
   const oauthStates = new Map<
     string,
     { provider: "google" | "microsoft" | "discord"; verifier: string; expiresAt: number }
@@ -147,8 +159,116 @@ export function createApiServer(
       }
 
       if (url.pathname === "/api/me" && req.method === "GET") {
-        sendJson(res, 200, { authenticated: Boolean(session), session });
+        sendJson(res, 200, {
+          authenticated: Boolean(session),
+          session,
+          config: {
+            brandName: appConfig.brandName,
+            premiumMode: appConfig.premiumMode,
+            weeklyScheduleEnabled: appConfig.weeklyScheduleEnabled,
+            mcpEnabled: appConfig.mcpEnabled,
+            enabledPlatforms: appConfig.enabledPlatforms
+          }
+        });
         return;
+      }
+
+      if (url.pathname === "/api/schedules" && req.method === "GET") {
+        if (!session) return sendJson(res, 401, { error: "Authentication required." });
+        return sendJson(res, 200, { schedules: scheduleManager.listUserRules(session.userId) });
+      }
+
+      if (url.pathname === "/api/schedules" && req.method === "POST") {
+        if (!session) return sendJson(res, 401, { error: "Authentication required." });
+        const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
+        if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
+        const body = await readJsonBody(req).catch(() => null);
+        if (!body || typeof body.platform !== "string" || typeof body.timeUtc !== "string") {
+          return sendJson(res, 400, { error: "platform, dayOfWeek (0..6), and timeUtc (HH:MM) are required." });
+        }
+        try {
+          const rule = scheduleManager.createRule({
+            userId: session.userId,
+            platform: body.platform as PlatformId,
+            homeworkUrl: typeof body.homeworkUrl === "string" ? body.homeworkUrl : undefined,
+            dayOfWeek: Number(body.dayOfWeek ?? 1),
+            timeUtc: body.timeUtc,
+            pacingMode: body.pacingMode === "interval" ? "interval" : "instant",
+            targetDurationMinutes: Number(body.targetDurationMinutes ?? 30),
+            enabled: true
+          });
+          return sendJson(res, 201, { schedule: rule });
+        } catch (err) {
+          return sendJson(res, 400, { error: err instanceof Error ? err.message : "Invalid schedule." });
+        }
+      }
+
+      if (url.pathname === "/api/tutor/revise" && req.method === "POST") {
+        if (!session) return sendJson(res, 401, { error: "Authentication required." });
+        const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
+        if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
+        const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        try {
+          const lesson = await revisionTeacher.teachImportantTopic({
+            userId: session.userId,
+            chosenTopic: typeof body.chosenTopic === "string" ? body.chosenTopic : undefined,
+            chapterName: typeof body.chapterName === "string" ? body.chapterName : undefined,
+            referenceUrl: typeof body.referenceUrl === "string" ? body.referenceUrl : undefined,
+            gradeOrClass: typeof body.gradeOrClass === "string" ? body.gradeOrClass : undefined
+          });
+          return sendJson(res, 200, lesson);
+        } catch (err) {
+          return sendJson(res, 503, { error: err instanceof Error ? err.message : "Add LLM API keys to .env first." });
+        }
+      }
+
+      if (url.pathname === "/api/papers/generate" && req.method === "POST") {
+        if (!session) return sendJson(res, 401, { error: "Authentication required." });
+        const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
+        if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
+        const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        const chapters =
+          typeof body.chapters === "string"
+            ? body.chapters.split(",").map((c) => c.trim()).filter(Boolean)
+            : [];
+        try {
+          const opts = {
+            userId: session.userId,
+            subject: typeof body.subject === "string" ? body.subject : "Maths",
+            gradeOrClass: typeof body.gradeOrClass === "string" ? body.gradeOrClass : "Year 10",
+            schoolName: typeof body.schoolName === "string" ? body.schoolName : undefined,
+            chapters
+          };
+          const paper =
+            body.paperMode === "sample"
+              ? await paperGenerator.generateSampleExamPaper(opts)
+              : await paperGenerator.generateSchoolPrepPaper(opts);
+          return sendJson(res, 200, paper);
+        } catch (err) {
+          return sendJson(res, 503, { error: err instanceof Error ? err.message : "Add LLM API keys to .env first." });
+        }
+      }
+
+      if (url.pathname === "/api/mcp" && req.method === "POST") {
+        if (!appConfig.mcpEnabled) return sendJson(res, 404, { error: "MCP disabled in config.json." });
+        const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        if (body.method === "tools/list") {
+          return sendJson(res, 200, {
+            jsonrpc: "2.0",
+            id: body.id ?? 1,
+            result: {
+              tools: [
+                { name: "list_platforms", description: "List enabled homework platforms from config.json" },
+                { name: "get_schedules", description: "List weekly homework schedules" }
+              ]
+            }
+          });
+        }
+        return sendJson(res, 200, {
+          jsonrpc: "2.0",
+          id: body.id ?? 1,
+          result: { brandName: appConfig.brandName, platforms: appConfig.enabledPlatforms }
+        });
       }
 
       if (url.pathname === "/api/flashcards" && req.method === "GET") {

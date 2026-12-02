@@ -1,0 +1,26 @@
+{
+  "brandName": "OpenStudy",
+  "port": 3000,
+  "publicBaseUrl": "http://localhost:3000",
+  "premiumMode": "paywall",
+  "paymentMethods": ["stripe", "link", "crypto", "upi", "ticket"],
+  "priceLabel": "£10 once - unlimited access",
+  "maxIntervalMinutes": 150,
+  "weeklyScheduleEnabled": true,
+  "mcpEnabled": true,
+  "enabledPlatforms": [
+    "maths",
+    "reader",
+    "science",
+    "languagenut",
+    "bedrock",
+    "educake",
+    "century",
+    "mathswatch",
+    "carousel",
+    "drfrost",
+    "tassomai",
+    "sentencebuilders",
+    "activehub"
+  ]
+}

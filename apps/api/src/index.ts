@@ -1,7 +1,9 @@
+import { loadAppConfig } from "@senai/core";
 import { createApiServer } from "./server.js";
 
-const port = Number(process.env.PORT ?? 3000);
-const publicBaseUrl = process.env.PUBLIC_BASE_URL ?? `http://localhost:${port}`;
+const appCfg = loadAppConfig();
+const port = appCfg.port;
+const publicBaseUrl = appCfg.publicBaseUrl;
 
 const { server } = createApiServer({
   port,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FleetClient, KeyPool } from "@senai/token-fleet";
 import { HomeworkSolver } from "@senai/solver";
-import { computePacingSchedule, detectPlatformFromUrl, runUrlHomeworkJob } from "./index.js";
+import { computePacingSchedule, detectPlatformFromUrl, runUrlHomeworkJob, WeeklyScheduleManager } from "./index.js";
 import { typeLikeHuman } from "./playwrightBridge.js";
 
 describe("URL Homework Worker", () => {
@@ -88,5 +88,23 @@ describe("URL Homework Worker", () => {
     expect(typedChunks.length).toBeGreaterThan(3);
     expect(typedChunks.every((c) => (c.delay ?? 0) >= 45)).toBe(true);
     expect(pauses.length).toBeGreaterThanOrEqual(2); // thinking pauses after sentences
+  });
+
+  it("triggers weekly scheduled homework rules at matching UTC day & time", () => {
+    const mgr = new WeeklyScheduleManager();
+    const rule = mgr.createRule({
+      userId: "u1",
+      platform: "maths",
+      dayOfWeek: 4, // Thursday
+      timeUtc: "08:00",
+      pacingMode: "interval",
+      targetDurationMinutes: 30,
+      enabled: true
+    });
+
+    const thurs0800 = Date.UTC(2026, 11, 3, 8, 0, 0); // 2026-12-03 is Thursday
+    expect(mgr.getDueRules(thurs0800).map((r) => r.id)).toContain(rule.id);
+    mgr.markExecuted(rule.id, thurs0800);
+    expect(mgr.getDueRules(thurs0800 + 10_000).length).toBe(0);
   });
 });

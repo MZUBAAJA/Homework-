@@ -159,6 +159,22 @@ describe("API Server Security Smoke Check", () => {
       expect(health.headers.get("x-content-type-options")).toBe("nosniff");
       expect(health.headers.get("content-security-policy")).toContain("default-src 'self'");
 
+      const me = (await (await fetch(`http://127.0.0.1:${port}/api/me`)).json()) as {
+        config: { brandName: string; mcpEnabled: boolean; enabledPlatforms: string[] };
+      };
+      expect(me.config.brandName).toBe("OpenStudy");
+      expect(me.config.mcpEnabled).toBe(true);
+      expect(me.config.enabledPlatforms.length).toBeGreaterThanOrEqual(13);
+
+      const mcp = (await (
+        await fetch(`http://127.0.0.1:${port}/api/mcp`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+        })
+      ).json()) as { result: { tools: Array<{ name: string }> } };
+      expect(mcp.result.tools.map((t) => t.name)).toContain("list_platforms");
+
       const unauth = await fetch(`http://127.0.0.1:${port}/api/homework/submit`, {
         method: "POST",
         headers: { "content-type": "application/json" },

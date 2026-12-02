@@ -42,6 +42,7 @@ export const MAX_INTERVAL_MINUTES = 150;
 
 export type LoginType = "normal" | "google" | "microsoft";
 export type AuthMode = "credentials" | "bookmarklet";
+export * from "./config.js";
 
 export type PlatformId =
   | "maths"
