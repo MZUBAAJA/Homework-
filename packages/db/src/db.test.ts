@@ -57,7 +57,10 @@ describe("@openstudy/db adapters", () => {
   });
 
   it("selects database adapter from env", () => {
-    expect(createDatabaseFromEnv({})).toBeInstanceOf(MemoryStudyDatabase);
+    expect(createDatabaseFromEnv({})).toBeInstanceOf(JsonFileStudyDatabase);
+    expect(createDatabaseFromEnv({ OPENSTUDY_DB_MODE: "memory" })).toBeInstanceOf(
+      MemoryStudyDatabase
+    );
     expect(createDatabaseFromEnv({ OPENSTUDY_DB_PATH: "./data/test.json" })).toBeInstanceOf(
       JsonFileStudyDatabase
     );

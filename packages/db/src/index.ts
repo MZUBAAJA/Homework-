@@ -295,8 +295,8 @@ export function createDatabaseFromEnv(env = process.env): StudyDatabase {
   if (env.MONGODB_URI) {
     return new MongoStudyDatabase(env.MONGODB_URI, env.MONGODB_DB_NAME ?? "openstudy");
   }
-  if (env.OPENSTUDY_DB_PATH) {
-    return new JsonFileStudyDatabase(env.OPENSTUDY_DB_PATH);
+  if (env.OPENSTUDY_DB_MODE === "memory") {
+    return new MemoryStudyDatabase();
   }
-  return new MemoryStudyDatabase();
+  return new JsonFileStudyDatabase(env.OPENSTUDY_DB_PATH ?? "./data/openstudy-db.json");
 }

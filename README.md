@@ -60,5 +60,6 @@ Because the code is split into small, clean files, you can open this folder in *
    - Discord Bot (wired to worker + Token Fleet): `npm --workspace=@openstudy/discord-bot start`
    - Standalone URL Worker CLI: `npm --workspace=@openstudy/worker start -- https://example.com/homework`
 
-> **Note on Platform Selectors & Credentials:**  
-> Live third-party school portals require your own student credentials and may update their HTML or use anti-bot protection. The selectors in `apps/worker/src/platformRegistry.ts` are starter templates verified against local HTML fixtures in tests; use `packages/rea-bridge` (`npx rea-agents`) or Chrome DevTools to inspect and update selectors for any live site you maintain.
+> **Note on Platform Selectors, Credentials & Bookmarklets:**  
+> Live third-party school portals require your own student credentials and may update their HTML or use anti-bot protection. The selectors in `apps/worker/src/platformRegistry.ts` are starter templates verified against local HTML fixtures in tests; use `packages/rea-bridge` (`npx rea-agents`) or Chrome DevTools to inspect and update selectors for any live site you maintain.  
+> **Bookmarklet Login Limitation:** Browser bookmarklets run inside page JS and cannot read `HttpOnly` session cookies (`document.cookie` only sees non-HttpOnly cookies + `localStorage`). Use **Encrypted Credentials Login** for sites that rely on `HttpOnly` session cookies.
