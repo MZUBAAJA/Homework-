@@ -61,7 +61,8 @@ export class BillingManager {
   }
 
   generateLicenceKey(): string {
-    const key = `OS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+    const hex = crypto.randomBytes(16).toString("hex").toUpperCase();
+    const key = `OS-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
     this.licenceKeys.add(key);
     return key;
   }

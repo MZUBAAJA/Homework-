@@ -7,6 +7,7 @@ export interface UrlHomeworkQuestion {
   id: string;
   prompt: string;
   subject?: string;
+  options?: string[];
 }
 
 export interface UrlHomeworkTask {
@@ -109,7 +110,8 @@ export async function runUrlHomeworkJob(
     const q = task.questions[i]!;
     const solved = await deps.solver.solve({
       questionText: q.prompt,
-      subject: q.subject
+      subject: q.subject,
+      options: q.options
     });
 
     // In interval mode with >=2 questions, plant a minor realistic typo/mistake on Q1 and fix later

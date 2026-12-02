@@ -9,15 +9,19 @@ import { issueCsrfToken, SessionSigner, validateHomeworkUrl, verifyCsrf } from "
 import { CredentialVault } from "./vault.js";
 
 describe("CredentialVault", () => {
-  it("encrypts and decrypts credentials with salted scrypt + AES-256-GCM (v1)", () => {
-    const vault = new CredentialVault("super-secret-open-source-env-key");
-    const enc1 = vault.encrypt("studentPassword123!");
-    const enc2 = vault.encrypt("studentPassword123!");
+  it("encrypts and decrypts credentials with salted scrypt + AES-256-GCM (v1) + AAD binding", () => {
+    expect(() => new CredentialVault("short")).toThrow();
+    expect(() => new CredentialVault("replace-with-32-char-random-secret-here")).toThrow();
+
+    const vault = new CredentialVault("a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7");
+    const enc1 = vault.encrypt("studentPassword123!", "u1|maths");
+    const enc2 = vault.encrypt("studentPassword123!", "u1|maths");
     expect(enc1.startsWith("v1.")).toBe(true);
     expect(enc1).not.toBe(enc2); // random salt + IV per record
     expect(enc1).not.toContain("studentPassword123");
-    expect(vault.decrypt(enc1)).toBe("studentPassword123!");
-    expect(vault.decrypt(enc2)).toBe("studentPassword123!");
+    expect(vault.decrypt(enc1, "u1|maths")).toBe("studentPassword123!");
+    expect(vault.decrypt(enc2, "u1|maths")).toBe("studentPassword123!");
+    expect(() => vault.decrypt(enc1, "u2|maths")).toThrow(); // AAD swap rejected
   });
 });
 
@@ -56,7 +60,7 @@ describe("BookmarkletStore", () => {
 
 describe("Zero-Trust Security & Student OAuth", () => {
   it("signs/verifies HttpOnly session tokens, checks CSRF, and blocks SSRF URLs", () => {
-    const signer = new SessionSigner("test-session-secret-123456");
+    const signer = new SessionSigner("test-session-secret-1234567890abcdef");
     const token = signer.sign({
       userId: "google:student@school.ac.uk",
       email: "student@school.ac.uk",
@@ -92,7 +96,7 @@ describe("Zero-Trust Security & Student OAuth", () => {
 
 describe("EncryptedAccountStore", () => {
   it("encrypts student email/password at rest, masks email in listings, and decrypts only for worker", () => {
-    const vault = new CredentialVault("test-vault-secret-123456");
+    const vault = new CredentialVault("test-vault-secret-1234567890abcdefgh");
     const store = new EncryptedAccountStore(vault);
     const saved = store.save({
       userId: "u1",
@@ -139,7 +143,12 @@ describe("BillingManager (Free vs Paywall + Licence Keys)", () => {
 
 describe("API Server Security Smoke Check", () => {
   it("serves /health and /api/me with CSP/XSS security headers and rejects unauthenticated POST /api/homework/submit", async () => {
-    const { server } = createApiServer({ port: 0, publicBaseUrl: "http://127.0.0.1" });
+    const { server } = createApiServer({
+      port: 0,
+      publicBaseUrl: "http://127.0.0.1",
+      sessionSecret: "smoke-test-session-secret-32-chars-min",
+      credentialKey: "smoke-test-vault-secret-32-chars-min!"
+    });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const port = (server.address() as { port: number }).port;
 

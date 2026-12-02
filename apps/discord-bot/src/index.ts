@@ -8,6 +8,8 @@ import {
   type Interaction
 } from "discord.js";
 import { SUPPORTED_PLATFORMS, type LoginType, type PacingMode, type PlatformId } from "@senai/core";
+import { FreeTrialManager } from "@senai/api/src/antiAlt.js";
+import { BookmarkletStore } from "@senai/api/src/bookmarklet.js";
 import { BillingManager, loadBillingConfigFromEnv } from "@senai/billing";
 import { HomeworkSolver } from "@senai/solver";
 import { FleetClient, KeyPool } from "@senai/token-fleet";
@@ -74,7 +76,9 @@ const perfStore = new PerformanceStore();
 const teacher = new RevisionTeacher(fleet, perfStore);
 const paperGen = new QuestionPaperGenerator(fleet, perfStore);
 const flashcardMgr = new FlashcardManager(perfStore, fleet);
-const billing = new BillingManager(loadBillingConfigFromEnv());
+const trialManager = new FreeTrialManager();
+const bookmarkletStore = new BookmarkletStore();
+const billing = new BillingManager(loadBillingConfigFromEnv(), trialManager);
 
 const sendDm = async (discordUserId: string, text: string) => {
   const user = await client.users.fetch(discordUserId).catch(() => null);
@@ -102,6 +106,7 @@ const queueManager = new QueueManager(sendDm, async (job) => {
     }
 
     const targetUrl = job.homeworkUrl ?? PLATFORM_BRIDGE_CONFIGS[job.platform].loginUrl;
+    await bridge.navigate(targetUrl);
     const questions = await bridge.extractQuestions();
     await runUrlHomeworkJob(
       {
@@ -181,7 +186,7 @@ client.on("interactionCreate", async (interaction: Interaction) => {
       return;
     }
     if (interaction.commandName === "freetrial") {
-      const verifyUrl = `${publicBaseUrl.replace(/\/$/, "")}/auth/discord/start?uid=${encodeURIComponent(interaction.user.id)}`;
+      const verifyUrl = `${publicBaseUrl.replace(/\/$/, "")}/auth/discord/start`;
       await interaction.reply({
         content: `Verify via Discord OAuth on your Wi-Fi or mobile ISP data (VPNs are blocked) for your **14-day free trial**:\n${verifyUrl}`,
         ephemeral: true
@@ -301,13 +306,31 @@ client.on("interactionCreate", async (interaction: Interaction) => {
     if (interaction.customId.startsWith("bm:guide:")) {
       const [, , deviceRaw, platformId] = interaction.customId.split(":");
       const device = deviceRaw === "iphone" ? "iphone" : "pc";
-      const platform = SUPPORTED_PLATFORMS.find((p) => p.id === platformId)?.name ?? platformId ?? "Century";
-      const code = Math.random().toString(16).slice(2, 8);
-      const scriptText = `xjavascript:import('${publicBaseUrl.replace(/\/$/, "")}/bm/${code}')`;
+      const platformInfo = SUPPORTED_PLATFORMS.find((p) => p.id === platformId);
+      const platform = platformInfo?.name ?? platformId ?? "Century";
+      const { scriptText } = bookmarkletStore.create(
+        interaction.user.id,
+        (platformInfo?.id ?? "century") as PlatformId,
+        publicBaseUrl
+      );
       await interaction.reply({
         embeds: [buildBookmarkletGuideEmbed(platform, device, scriptText)],
         ephemeral: true
       });
+      return;
+    }
+
+    if (interaction.customId === "paywall:redeem_key") {
+      const modal = new ModalBuilder()
+        .setCustomId("paywall:redeem_modal")
+        .setTitle("Redeem Premium Licence Key");
+      const keyInput = new TextInputBuilder()
+        .setCustomId("licence_key")
+        .setLabel("Enter your licence key (OS-XXXX-XXXX-...)")
+        .setStyle(TextInputStyle.Short)
+        .setRequired(true);
+      modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(keyInput));
+      await interaction.showModal(modal);
       return;
     }
 
@@ -408,6 +431,18 @@ client.on("interactionCreate", async (interaction: Interaction) => {
     );
 
     await interaction.showModal(modal);
+    return;
+  }
+
+  if (interaction.isModalSubmit() && interaction.customId === "paywall:redeem_modal") {
+    const key = interaction.fields.getTextInputValue("licence_key").trim();
+    const ok = billing.redeemLicenceKey(interaction.user.id, key);
+    await interaction.reply({
+      content: ok
+        ? "Premium unlocked! You now have access to Revisions, Question Papers, and Sample Papers."
+        : "Invalid or already redeemed licence key.",
+      ephemeral: true
+    });
     return;
   }
 

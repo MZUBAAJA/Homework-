@@ -206,7 +206,13 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
           const id = el.getAttribute("data-question-id") || el.id || `q-${idx + 1}`;
           const promptEl = el.querySelector("[data-prompt], .prompt, p, label, h2, h3");
           const prompt = (promptEl?.textContent || el.textContent || "").trim();
-          return { id, prompt };
+          const optionNodes = Array.from(
+            el.querySelectorAll('input[type="radio"] + label, [role="radio"], .option')
+          );
+          const options = optionNodes
+            .map((o) => (o.textContent || "").trim())
+            .filter((t) => t.length > 0);
+          return { id, prompt, ...(options.length > 0 ? { options } : {}) };
         })
         .filter((q) => q.prompt.length > 0);
     }, selector);

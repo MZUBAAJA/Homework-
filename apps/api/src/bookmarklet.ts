@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { PlatformId } from "@senai/core";
+import type { CredentialVault } from "./vault.js";
 
 export const BOOKMARKLET_TTL_MS = 5 * 60 * 1000;
 
@@ -9,15 +10,17 @@ export interface BookmarkletSession {
   platform: PlatformId;
   createdAt: number;
   expiresAt: number;
-  capturedPayload?: string;
+  encryptedPayload?: string;
   consumedAt?: number;
 }
 
 export class BookmarkletStore {
   private readonly sessions = new Map<string, BookmarkletSession>();
 
+  constructor(private readonly vault?: CredentialVault) {}
+
   create(discordUserId: string, platform: PlatformId, baseUrl: string, now = Date.now()) {
-    const code = crypto.randomBytes(3).toString("hex");
+    const code = crypto.randomBytes(16).toString("hex"); // 128-bit unguessable token
     const session: BookmarkletSession = {
       code,
       discordUserId,
@@ -35,15 +38,25 @@ export class BookmarkletStore {
 
   getActive(code: string, now = Date.now()): BookmarkletSession | null {
     const s = this.sessions.get(code);
-    if (!s || now >= s.expiresAt) return null;
+    if (!s || s.consumedAt || now >= s.expiresAt) return null;
     return s;
   }
 
-  submitCapture(code: string, encryptedOrRawPayload: string, now = Date.now()): boolean {
+  submitCapture(code: string, rawPayload: string, now = Date.now()): boolean {
     const s = this.getActive(code, now);
     if (!s) return false;
-    s.capturedPayload = encryptedOrRawPayload;
-    s.consumedAt = now;
+    const aad = `${s.discordUserId}|${s.platform}`;
+    s.encryptedPayload = this.vault ? this.vault.encrypt(rawPayload, aad) : rawPayload;
+    s.consumedAt = now; // Single-use
     return true;
+  }
+
+  consumeDecryptedPayload(code: string, discordUserId: string): string | null {
+    const s = this.sessions.get(code);
+    if (!s || s.discordUserId !== discordUserId || !s.encryptedPayload) return null;
+    const aad = `${s.discordUserId}|${s.platform}`;
+    const out = this.vault ? this.vault.decrypt(s.encryptedPayload, aad) : s.encryptedPayload;
+    this.sessions.delete(code);
+    return out;
   }
 }

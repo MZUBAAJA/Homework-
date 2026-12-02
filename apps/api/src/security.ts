@@ -34,8 +34,8 @@ export class SessionSigner {
   private readonly secret: Buffer;
 
   constructor(secret: string) {
-    if (!secret || secret.length < 16) {
-      throw new Error("SESSION_SECRET must be at least 16 characters.");
+    if (!secret || secret.length < 32 || secret.includes("replace-with")) {
+      throw new Error("SESSION_SECRET must be at least 32 characters and not a placeholder.");
     }
     this.secret = crypto.createHash("sha256").update(secret).digest();
   }

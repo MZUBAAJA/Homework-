@@ -45,11 +45,13 @@ export class EncryptedAccountStore {
     }
 
     const id = crypto.randomUUID().slice(0, 12);
+    const aad = `${input.userId}|${input.platform}`;
     const encryptedCredentials = this.vault.encrypt(
       JSON.stringify({
         emailOrUsername: input.emailOrUsername,
         password: input.password
-      })
+      }),
+      aad
     );
 
     const record: SavedStudentAccount = {
@@ -88,7 +90,8 @@ export class EncryptedAccountStore {
   } | null {
     const rec = this.accounts.get(accountId);
     if (!rec || rec.userId !== userId) return null;
-    const parsed = JSON.parse(this.vault.decrypt(rec.encryptedCredentials)) as {
+    const aad = `${userId}|${rec.platform}`;
+    const parsed = JSON.parse(this.vault.decrypt(rec.encryptedCredentials, aad)) as {
       emailOrUsername: string;
       password: string;
     };
