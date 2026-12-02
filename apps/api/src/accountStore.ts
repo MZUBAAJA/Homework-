@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { LoginType, PlatformId } from "@senai/core";
+import type { LoginType, PlatformId } from "@openstudy/core";
 import type { CredentialVault } from "./vault.js";
 
 export const MAX_ACCOUNTS_PER_PLATFORM = 25;

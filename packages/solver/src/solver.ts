@@ -1,5 +1,5 @@
-import type { TaskKind } from "@senai/core";
-import type { FleetClient } from "@senai/token-fleet";
+import type { TaskKind } from "@openstudy/core";
+import type { FleetClient } from "@openstudy/token-fleet";
 import { extractRequestedParagraphCount, HUMANIZATION_SYSTEM_RULES, humanizeText } from "./humanizer.js";
 import { sanitizeQuestionPaper } from "./injectionShield.js";
 import { solveDeterministicMath } from "./mathSolver.js";

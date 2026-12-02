@@ -1,4 +1,4 @@
-import type { HomeworkAttemptRecord } from "@senai/core";
+import type { HomeworkAttemptRecord } from "@openstudy/core";
 
 export interface TopicSummary {
   subject: string;

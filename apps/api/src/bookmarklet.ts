@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { PlatformId } from "@senai/core";
+import type { PlatformId } from "@openstudy/core";
 import type { CredentialVault } from "./vault.js";
 
 export const BOOKMARKLET_TTL_MS = 5 * 60 * 1000;

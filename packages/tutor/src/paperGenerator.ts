@@ -1,5 +1,5 @@
-import type { GeneratedPaperQuestion, GeneratedQuestionPaper } from "@senai/core";
-import type { FleetClient } from "@senai/token-fleet";
+import type { GeneratedPaperQuestion, GeneratedQuestionPaper } from "@openstudy/core";
+import type { FleetClient } from "@openstudy/token-fleet";
 import type { PerformanceStore } from "./performanceStore.js";
 
 export interface WebSearchSnippet {

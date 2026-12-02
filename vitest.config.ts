@@ -4,13 +4,13 @@ import path from "node:path";
 export default defineConfig({
   resolve: {
     alias: {
-      "@senai/core": path.resolve(__dirname, "packages/core/src/index.ts"),
-      "@senai/db": path.resolve(__dirname, "packages/db/src/index.ts"),
-      "@senai/token-fleet": path.resolve(__dirname, "packages/token-fleet/src/index.ts"),
-      "@senai/solver": path.resolve(__dirname, "packages/solver/src/index.ts"),
-      "@senai/tutor": path.resolve(__dirname, "packages/tutor/src/index.ts"),
-      "@senai/billing": path.resolve(__dirname, "apps/api/src/billing.ts"),
-      "@senai/worker": path.resolve(__dirname, "apps/worker/src/index.ts")
+      "@openstudy/core": path.resolve(__dirname, "packages/core/src/index.ts"),
+      "@openstudy/db": path.resolve(__dirname, "packages/db/src/index.ts"),
+      "@openstudy/token-fleet": path.resolve(__dirname, "packages/token-fleet/src/index.ts"),
+      "@openstudy/solver": path.resolve(__dirname, "packages/solver/src/index.ts"),
+      "@openstudy/tutor": path.resolve(__dirname, "packages/tutor/src/index.ts"),
+      "@openstudy/billing": path.resolve(__dirname, "apps/api/src/billing.ts"),
+      "@openstudy/worker": path.resolve(__dirname, "apps/worker/src/index.ts")
     }
   },
   test: {

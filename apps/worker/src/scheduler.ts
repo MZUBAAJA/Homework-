@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { PacingMode, PlatformId } from "@senai/core";
+import type { PacingMode, PlatformId } from "@openstudy/core";
 
 export interface WeeklyScheduleRule {
   id: string;

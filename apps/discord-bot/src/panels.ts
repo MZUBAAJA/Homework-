@@ -5,9 +5,9 @@ import {
   EmbedBuilder,
   StringSelectMenuBuilder
 } from "discord.js";
-import { SUPPORTED_PLATFORMS, type HomeworkAttemptRecord } from "@senai/core";
-import type { BillingConfig } from "@senai/billing";
-import type { Flashcard } from "@senai/tutor";
+import { SUPPORTED_PLATFORMS, type HomeworkAttemptRecord } from "@openstudy/core";
+import type { BillingConfig } from "@openstudy/billing";
+import type { Flashcard } from "@openstudy/tutor";
 
 export interface PanelBrandOptions {
   brandName?: string;
@@ -56,7 +56,7 @@ export function buildFaqEmbed(opts: PanelBrandOptions = {}): EmbedBuilder {
 }
 
 /**
- * Builds the Queue panel embed and 3-row button layout matching the SenAI Learning Platform panel.
+ * Builds the Queue panel embed and 3-row button layout matching the OpenStudy Learning Platform panel.
  */
 export function buildQueuePanel(opts: PanelBrandOptions = {}) {
   const brand = opts.brandName ?? "OpenStudy Learning Platform";

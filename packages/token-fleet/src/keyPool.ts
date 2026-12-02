@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { FleetKeyRecord, ProviderId } from "@senai/core";
+import type { FleetKeyRecord, ProviderId } from "@openstudy/core";
 
 export interface KeyPoolOptions {
   /** Default cooldown when a 429 lacks reset headers (default: 60s). */

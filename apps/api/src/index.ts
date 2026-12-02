@@ -1,4 +1,4 @@
-import { loadAppConfig } from "@senai/core";
+import { loadAppConfig } from "@openstudy/core";
 import { createApiServer } from "./server.js";
 
 const appCfg = loadAppConfig();

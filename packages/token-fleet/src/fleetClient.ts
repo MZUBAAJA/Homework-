@@ -1,4 +1,4 @@
-import type { ProviderId, RankedModel, TaskKind } from "@senai/core";
+import type { ProviderId, RankedModel, TaskKind } from "@openstudy/core";
 import type { KeyPool } from "./keyPool.js";
 import { getRankedModels } from "./modelRanking.js";
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FleetClient, KeyPool } from "@senai/token-fleet";
-import { HomeworkSolver } from "@senai/solver";
+import { FleetClient, KeyPool } from "@openstudy/token-fleet";
+import { HomeworkSolver } from "@openstudy/solver";
 import { computePacingSchedule, detectPlatformFromUrl, runUrlHomeworkJob, WeeklyScheduleManager } from "./index.js";
 import { typeLikeHuman } from "./playwrightBridge.js";
 

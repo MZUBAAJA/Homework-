@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SUPPORTED_PLATFORMS } from "@senai/core";
+import { SUPPORTED_PLATFORMS } from "@openstudy/core";
 import { GuildConfigStore, isAdmin, isOwner, isStaff } from "./guildConfig.js";
 import {
   buildBookmarkletGuideEmbed,

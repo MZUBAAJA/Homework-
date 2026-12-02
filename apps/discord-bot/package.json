@@ -1,5 +1,5 @@
 {
-  "name": "@senai/discord-bot",
+  "name": "@openstudy/discord-bot",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,12 +7,12 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@senai/api": "*",
-    "@senai/core": "*",
-    "@senai/solver": "*",
-    "@senai/token-fleet": "*",
-    "@senai/tutor": "*",
-    "@senai/worker": "*",
+    "@openstudy/api": "*",
+    "@openstudy/core": "*",
+    "@openstudy/solver": "*",
+    "@openstudy/token-fleet": "*",
+    "@openstudy/tutor": "*",
+    "@openstudy/worker": "*",
     "discord.js": "^14.18.0"
   }
 }

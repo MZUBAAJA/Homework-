@@ -1,5 +1,5 @@
 import { MongoClient, type Db } from "mongodb";
-import type { GeneratedQuestionPaper, GuildConfig, HomeworkAttemptRecord } from "@senai/core";
+import type { GeneratedQuestionPaper, GuildConfig, HomeworkAttemptRecord } from "@openstudy/core";
 
 export interface StudyDatabase {
   saveAttempt(record: HomeworkAttemptRecord): Promise<void>;

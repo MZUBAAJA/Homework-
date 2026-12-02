@@ -1,4 +1,4 @@
-import type { PlatformId } from "@senai/core";
+import type { PlatformId } from "@openstudy/core";
 
 export interface PlatformBridgeConfig {
   id: PlatformId;

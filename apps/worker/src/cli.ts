@@ -1,12 +1,12 @@
-import { FleetClient, KeyPool } from "@senai/token-fleet";
-import { HomeworkSolver } from "@senai/solver";
+import { FleetClient, KeyPool } from "@openstudy/token-fleet";
+import { HomeworkSolver } from "@openstudy/solver";
 import { detectPlatformFromUrl, runUrlHomeworkJob } from "./index.js";
 import { PlaywrightPlatformBridge } from "./playwrightBridge.js";
 
 async function main() {
   const targetUrl = process.argv[2];
   if (!targetUrl) {
-    console.log("Usage: npm --workspace=@senai/worker start -- <homeworkUrl>");
+    console.log("Usage: npm --workspace=@openstudy/worker start -- <homeworkUrl>");
     console.log("Worker module ready. Waiting for jobs when invoked programmatically.");
     return;
   }

@@ -1,4 +1,4 @@
-import type { ProviderId, RankedModel, TaskKind } from "@senai/core";
+import type { ProviderId, RankedModel, TaskKind } from "@openstudy/core";
 
 export const DEFAULT_MODEL_RANKINGS: Record<TaskKind, RankedModel[]> = {
   reasoning_math: [

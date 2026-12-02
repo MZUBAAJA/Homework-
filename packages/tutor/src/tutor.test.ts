@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FleetClient, KeyPool } from "@senai/token-fleet";
+import { FleetClient, KeyPool } from "@openstudy/token-fleet";
 import { FlashcardManager } from "./flashcards.js";
 import { QuestionPaperGenerator } from "./paperGenerator.js";
 import { PerformanceStore } from "./performanceStore.js";

@@ -1,5 +1,5 @@
 {
-  "name": "@senai/worker",
+  "name": "@openstudy/worker",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,9 +10,9 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@senai/core": "*",
-    "@senai/rea-bridge": "*",
-    "@senai/solver": "*",
+    "@openstudy/core": "*",
+    "@openstudy/rea-bridge": "*",
+    "@openstudy/solver": "*",
     "playwright-core": "^1.51.0"
   }
 }

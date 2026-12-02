@@ -1,7 +1,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
-import { FleetClient, KeyPool } from "@senai/token-fleet";
-import { HomeworkSolver } from "@senai/solver";
+import { FleetClient, KeyPool } from "@openstudy/token-fleet";
+import { HomeworkSolver } from "@openstudy/solver";
 import { runUrlHomeworkJob } from "./index.js";
 import { PlaywrightPlatformBridge } from "./playwrightBridge.js";
 

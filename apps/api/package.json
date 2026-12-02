@@ -1,5 +1,5 @@
 {
-  "name": "@senai/api",
+  "name": "@openstudy/api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,9 +7,9 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@senai/core": "*",
-    "@senai/token-fleet": "*",
-    "@senai/tutor": "*",
-    "@senai/worker": "*"
+    "@openstudy/core": "*",
+    "@openstudy/token-fleet": "*",
+    "@openstudy/tutor": "*",
+    "@openstudy/worker": "*"
   }
 }

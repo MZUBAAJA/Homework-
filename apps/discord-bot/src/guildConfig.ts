@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { GuildConfig } from "@senai/core";
+import type { GuildConfig } from "@openstudy/core";
 
 export interface MemberPermissionContext {
   userId: string;

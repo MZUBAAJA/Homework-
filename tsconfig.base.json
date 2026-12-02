@@ -11,13 +11,13 @@
     "noUncheckedIndexedAccess": true,
     "baseUrl": ".",
     "paths": {
-      "@senai/core": ["packages/core/src/index.ts"],
-      "@senai/db": ["packages/db/src/index.ts"],
-      "@senai/token-fleet": ["packages/token-fleet/src/index.ts"],
-      "@senai/solver": ["packages/solver/src/index.ts"],
-      "@senai/tutor": ["packages/tutor/src/index.ts"],
-      "@senai/billing": ["apps/api/src/billing.ts"],
-      "@senai/worker": ["apps/worker/src/index.ts"]
+      "@openstudy/core": ["packages/core/src/index.ts"],
+      "@openstudy/db": ["packages/db/src/index.ts"],
+      "@openstudy/token-fleet": ["packages/token-fleet/src/index.ts"],
+      "@openstudy/solver": ["packages/solver/src/index.ts"],
+      "@openstudy/tutor": ["packages/tutor/src/index.ts"],
+      "@openstudy/billing": ["apps/api/src/billing.ts"],
+      "@openstudy/worker": ["apps/worker/src/index.ts"]
     }
   },
   "include": ["packages/*/src/**/*.ts", "apps/*/src/**/*.ts"],

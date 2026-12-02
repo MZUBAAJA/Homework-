@@ -1,13 +1,13 @@
-# Open-Source SenAI-Style Homework Queue, Token Fleet & Revision Teacher — Implementation Plan
+# Open-Source OpenStudy Homework Queue, Token Fleet & Revision Teacher — Implementation Plan
 
-> **Workspace:** `C:/Users/Dell/Desktop/senai-opensource`  
-> **Reference Engine:** `morluto/rea` (`rea-agents` v7.0.0, MIT) cloned at `C:/Users/Dell/Desktop/senai-opensource/rea`
+> **Workspace:** `C:/Users/Dell/Desktop/openstudy`  
+> **Reference Engine:** `morluto/rea` (`rea-agents` v7.0.0, MIT) cloned at `C:/Users/Dell/Desktop/openstudy/rea`
 
 ---
 
 ## 1. System Overview
 
-An **open-source, self-hostable homework & revision automation platform** inspired by `senai.uk`, built around four core pillars:
+An **open-source, self-hostable homework & revision automation platform** inspired by `openstudy.local`, built around four core pillars:
 
 1. **Discord Bot + Web Portal with Queue-Based Homework Execution**
    - Users submit jobs via a Discord **Join Queue** modal (`/queue`) or Web Dashboard.
@@ -38,7 +38,7 @@ An **open-source, self-hostable homework & revision automation platform** inspir
 ## 2. Monorepo Architecture
 
 ```text
-senai-opensource/
+openstudy/
 ├── rea/                          # Cloned morluto/rea (MCP/CLI & Playwright/CDP engine)
 ├── IMPLEMENTATION_PLAN.md
 ├── package.json                  # Workspace root

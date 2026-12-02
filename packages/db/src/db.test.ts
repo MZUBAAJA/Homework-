@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDatabaseFromEnv, MemoryStudyDatabase, MongoStudyDatabase, SupabaseStudyDatabase } from "./index.js";
 
-describe("@senai/db adapters", () => {
+describe("@openstudy/db adapters", () => {
   it("stores and lists attempts, papers, and guild configs in MemoryStudyDatabase", async () => {
     const db = new MemoryStudyDatabase();
     await db.saveAttempt({

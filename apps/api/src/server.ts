@@ -2,16 +2,16 @@ import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { loadAppConfig, MAX_INTERVAL_MINUTES, type LoginType, type PacingMode, type PlatformId } from "@senai/core";
-import { FleetClient, KeyPool } from "@senai/token-fleet";
+import { loadAppConfig, MAX_INTERVAL_MINUTES, type LoginType, type PacingMode, type PlatformId } from "@openstudy/core";
+import { FleetClient, KeyPool } from "@openstudy/token-fleet";
 import {
   FlashcardManager,
   PerformanceStore,
   QuestionPaperGenerator,
   RevisionTeacher,
   type FlashcardRating
-} from "@senai/tutor";
-import { WeeklyScheduleManager } from "@senai/worker";
+} from "@openstudy/tutor";
+import { WeeklyScheduleManager } from "@openstudy/worker";
 import { EncryptedAccountStore } from "./accountStore.js";
 import { extractClientIp, FreeTrialManager } from "./antiAlt.js";
 import { BookmarkletStore } from "./bookmarklet.js";

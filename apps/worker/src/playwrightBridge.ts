@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import type { LoginType, PlatformId } from "@senai/core";
+import type { LoginType, PlatformId } from "@openstudy/core";
 import type { BrowserPagePort, UrlHomeworkQuestion } from "./index.js";
 import { PLATFORM_BRIDGE_CONFIGS, type PlatformBridgeConfig } from "./platformRegistry.js";
 

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { FleetClient } from "@senai/token-fleet";
+import type { FleetClient } from "@openstudy/token-fleet";
 import type { PerformanceStore } from "./performanceStore.js";
 
 export type FlashcardRating = 0 | 1 | 2 | 3; // 0=Again, 1=Hard, 2=Good, 3=Easy

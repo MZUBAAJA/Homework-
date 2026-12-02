@@ -7,24 +7,24 @@ import {
   TextInputStyle,
   type Interaction
 } from "discord.js";
-import { SUPPORTED_PLATFORMS, type LoginType, type PacingMode, type PlatformId } from "@senai/core";
-import { FreeTrialManager } from "@senai/api/src/antiAlt.js";
-import { BookmarkletStore } from "@senai/api/src/bookmarklet.js";
-import { BillingManager, loadBillingConfigFromEnv } from "@senai/billing";
-import { HomeworkSolver } from "@senai/solver";
-import { FleetClient, KeyPool } from "@senai/token-fleet";
+import { SUPPORTED_PLATFORMS, type LoginType, type PacingMode, type PlatformId } from "@openstudy/core";
+import { FreeTrialManager } from "@openstudy/api/src/antiAlt.js";
+import { BookmarkletStore } from "@openstudy/api/src/bookmarklet.js";
+import { BillingManager, loadBillingConfigFromEnv } from "@openstudy/billing";
+import { HomeworkSolver } from "@openstudy/solver";
+import { FleetClient, KeyPool } from "@openstudy/token-fleet";
 import {
   FlashcardManager,
   PerformanceStore,
   QuestionPaperGenerator,
   RevisionTeacher,
   type FlashcardRating
-} from "@senai/tutor";
+} from "@openstudy/tutor";
 import {
   PLATFORM_BRIDGE_CONFIGS,
   PlaywrightPlatformBridge,
   runUrlHomeworkJob
-} from "@senai/worker";
+} from "@openstudy/worker";
 import { handlePrefixCommand } from "./commands.js";
 import { GuildConfigStore } from "./guildConfig.js";
 import {

@@ -5,7 +5,7 @@ import {
   type LoginType,
   type PacingMode,
   type PlatformId
-} from "@senai/core";
+} from "@openstudy/core";
 
 export interface QueuedHomeworkJob {
   jobId: string;

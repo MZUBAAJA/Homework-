@@ -1,4 +1,4 @@
-import type { FleetClient } from "@senai/token-fleet";
+import type { FleetClient } from "@openstudy/token-fleet";
 import type { PerformanceStore, TopicSummary } from "./performanceStore.js";
 
 export interface TeachRevisionOptions {
