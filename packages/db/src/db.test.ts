@@ -1,5 +1,14 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createDatabaseFromEnv, MemoryStudyDatabase, MongoStudyDatabase, SupabaseStudyDatabase } from "./index.js";
+import {
+  createDatabaseFromEnv,
+  JsonFileStudyDatabase,
+  MemoryStudyDatabase,
+  MongoStudyDatabase,
+  SupabaseStudyDatabase
+} from "./index.js";
 
 describe("@openstudy/db adapters", () => {
   it("stores and lists attempts, papers, and guild configs in MemoryStudyDatabase", async () => {
@@ -33,8 +42,25 @@ describe("@openstudy/db adapters", () => {
     expect(calls[0]?.method).toBe("GET");
   });
 
+  it("persists state across restarts in JsonFileStudyDatabase", async () => {
+    const tmpFile = path.join(os.tmpdir(), `openstudy-db-test-${Date.now()}.json`);
+    try {
+      const db1 = new JsonFileStudyDatabase(tmpFile);
+      await db1.setState("billing", { licenceKeys: ["OS-1234-5678"] });
+
+      const db2 = new JsonFileStudyDatabase(tmpFile);
+      const restored = await db2.getState<{ licenceKeys: string[] }>("billing");
+      expect(restored?.licenceKeys).toEqual(["OS-1234-5678"]);
+    } finally {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    }
+  });
+
   it("selects database adapter from env", () => {
     expect(createDatabaseFromEnv({})).toBeInstanceOf(MemoryStudyDatabase);
+    expect(createDatabaseFromEnv({ OPENSTUDY_DB_PATH: "./data/test.json" })).toBeInstanceOf(
+      JsonFileStudyDatabase
+    );
     expect(
       createDatabaseFromEnv({ SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "k" })
     ).toBeInstanceOf(SupabaseStudyDatabase);

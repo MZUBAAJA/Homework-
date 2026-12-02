@@ -57,12 +57,12 @@ export class BookmarkletStore {
     return true;
   }
 
-  consumeDecryptedPayload(code: string, discordUserId: string): string | null {
+  consumeDecryptedPayload(code: string, discordUserId: string, now = Date.now()): string | null {
     const s = this.sessions.get(code);
-    if (!s || s.discordUserId !== discordUserId || !s.encryptedPayload) return null;
+    if (!s || s.discordUserId !== discordUserId || !s.encryptedPayload || now >= s.expiresAt) {
+      return null;
+    }
     const aad = `${s.discordUserId}|${s.platform}`;
-    const out = this.vault ? this.vault.decrypt(s.encryptedPayload, aad) : s.encryptedPayload;
-    this.sessions.delete(code);
-    return out;
+    return this.vault ? this.vault.decrypt(s.encryptedPayload, aad) : s.encryptedPayload;
   }
 }

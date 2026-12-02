@@ -1,4 +1,5 @@
 import { loadAppConfig, type AppConfig, type PlatformId } from "@openstudy/core";
+import { createDatabaseFromEnv, type StudyDatabase } from "@openstudy/db";
 import { HomeworkSolver } from "@openstudy/solver";
 import { FleetClient, KeyPool } from "@openstudy/token-fleet";
 import {
@@ -34,6 +35,7 @@ export interface WebHomeworkJob {
 
 export interface AppRuntime {
   appConfig: AppConfig;
+  db: StudyDatabase;
   signer: SessionSigner;
   vault: CredentialVault;
   keyPool: KeyPool;
@@ -51,6 +53,8 @@ export interface AppRuntime {
   browserSemaphore: BrowserSemaphore;
   executeWebJob: (job: WebHomeworkJob) => Promise<void>;
   startSchedulerLoop: () => NodeJS.Timeout;
+  initPersistence: () => Promise<void>;
+  persistAll: () => Promise<void>;
 }
 
 export class BrowserSemaphore {
@@ -80,6 +84,7 @@ export function createAppRuntime(overrides?: {
   appConfig?: AppConfig;
 }): AppRuntime {
   const appConfig = overrides?.appConfig ?? loadAppConfig();
+  const db = createDatabaseFromEnv();
   const signer = new SessionSigner(overrides?.sessionSecret ?? process.env.SESSION_SECRET ?? "");
   const vault = new CredentialVault(
     overrides?.credentialKey ?? process.env.CREDENTIAL_ENCRYPTION_KEY ?? ""
@@ -147,6 +152,7 @@ export function createAppRuntime(overrides?: {
 
   const startSchedulerLoop = () =>
     setInterval(() => {
+      void persistAll().catch(() => undefined);
       if (!appConfig.weeklyScheduleEnabled) return;
       const due = scheduleManager.getDueRules();
       for (const rule of due) {
@@ -165,8 +171,38 @@ export function createAppRuntime(overrides?: {
       }
     }, 30_000);
 
+  const initPersistence = async () => {
+    const savedKeys = await db.getState<ReturnType<KeyPool["exportSnapshot"]>>("keyPool");
+    if (savedKeys) keyPool.loadSnapshot(savedKeys);
+
+    const savedAccounts = await db.getState<ReturnType<EncryptedAccountStore["exportState"]>>("accounts");
+    if (savedAccounts) accountStore.loadState(savedAccounts);
+
+    const savedTrials = await db.getState<ReturnType<FreeTrialManager["exportState"]>>("trials");
+    if (savedTrials) trialManager.loadState(savedTrials);
+
+    const savedBilling = await db.getState<ReturnType<BillingManager["exportState"]>>("billing");
+    if (savedBilling) billing.loadState(savedBilling);
+
+    const savedCards = await db.getState<ReturnType<FlashcardManager["exportState"]>>("flashcards");
+    if (savedCards) flashcardManager.loadState(savedCards);
+
+    const savedSchedules = await db.getState<ReturnType<WeeklyScheduleManager["exportState"]>>("schedules");
+    if (savedSchedules) scheduleManager.loadState(savedSchedules);
+  };
+
+  const persistAll = async () => {
+    await db.setState("keyPool", keyPool.exportSnapshot());
+    await db.setState("accounts", accountStore.exportState());
+    await db.setState("trials", trialManager.exportState());
+    await db.setState("billing", billing.exportState());
+    await db.setState("flashcards", flashcardManager.exportState());
+    await db.setState("schedules", scheduleManager.exportState());
+  };
+
   return {
     appConfig,
+    db,
     signer,
     vault,
     keyPool,
@@ -183,6 +219,8 @@ export function createAppRuntime(overrides?: {
     scheduleManager,
     browserSemaphore,
     executeWebJob,
-    startSchedulerLoop
+    startSchedulerLoop,
+    initPersistence,
+    persistAll
   };
 }

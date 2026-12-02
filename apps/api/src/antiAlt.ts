@@ -120,4 +120,17 @@ export class FreeTrialManager {
     this.byIpHash.set(ipHash, discordUserId);
     return { allowed: true, trial };
   }
+
+  exportState(): TrialRecord[] {
+    return [...this.byUser.values()];
+  }
+
+  loadState(items: TrialRecord[]): void {
+    this.byUser.clear();
+    this.byIpHash.clear();
+    for (const t of items) {
+      this.byUser.set(t.discordUserId, t);
+      this.byIpHash.set(t.ipHash, t.discordUserId);
+    }
+  }
 }

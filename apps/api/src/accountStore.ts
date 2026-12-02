@@ -103,4 +103,13 @@ export class EncryptedAccountStore {
       password: parsed.password
     };
   }
+
+  exportState(): SavedStudentAccount[] {
+    return [...this.accounts.values()];
+  }
+
+  loadState(items: SavedStudentAccount[]): void {
+    this.accounts.clear();
+    for (const item of items) this.accounts.set(item.id, item);
+  }
 }

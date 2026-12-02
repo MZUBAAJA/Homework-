@@ -60,4 +60,13 @@ export class WeeklyScheduleManager {
     const r = this.rules.get(ruleId);
     if (r) r.lastRunAt = nowMs;
   }
+
+  exportState(): WeeklyScheduleRule[] {
+    return [...this.rules.values()];
+  }
+
+  loadState(items: WeeklyScheduleRule[]): void {
+    this.rules.clear();
+    for (const r of items) this.rules.set(r.id, r);
+  }
 }

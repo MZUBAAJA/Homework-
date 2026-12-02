@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { MongoClient, type Db } from "mongodb";
 import type { GeneratedQuestionPaper, GuildConfig, HomeworkAttemptRecord } from "@openstudy/core";
 
@@ -8,12 +10,15 @@ export interface StudyDatabase {
   listPapers(userId: string): Promise<GeneratedQuestionPaper[]>;
   saveGuildConfig(cfg: GuildConfig): Promise<void>;
   getGuildConfig(guildId: string): Promise<GuildConfig | null>;
+  setState<T>(key: string, value: T): Promise<void>;
+  getState<T>(key: string): Promise<T | null>;
 }
 
 export class MemoryStudyDatabase implements StudyDatabase {
-  private readonly attempts: HomeworkAttemptRecord[] = [];
-  private readonly papers = new Map<string, GeneratedQuestionPaper[]>();
-  private readonly guilds = new Map<string, GuildConfig>();
+  protected attempts: HomeworkAttemptRecord[] = [];
+  protected papers = new Map<string, GeneratedQuestionPaper[]>();
+  protected guilds = new Map<string, GuildConfig>();
+  protected state = new Map<string, unknown>();
 
   async saveAttempt(record: HomeworkAttemptRecord): Promise<void> {
     this.attempts.push(record);
@@ -39,6 +44,78 @@ export class MemoryStudyDatabase implements StudyDatabase {
 
   async getGuildConfig(guildId: string): Promise<GuildConfig | null> {
     return this.guilds.get(guildId) ?? null;
+  }
+
+  async setState<T>(key: string, value: T): Promise<void> {
+    this.state.set(key, value);
+  }
+
+  async getState<T>(key: string): Promise<T | null> {
+    return (this.state.get(key) as T | undefined) ?? null;
+  }
+}
+
+/**
+ * Zero-dependency disk-backed JSON database so state survives restarts
+ * even when Supabase or MongoDB are not configured.
+ */
+export class JsonFileStudyDatabase extends MemoryStudyDatabase {
+  constructor(private readonly filePath: string) {
+    super();
+    if (fs.existsSync(this.filePath)) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as {
+          attempts?: HomeworkAttemptRecord[];
+          papers?: Record<string, GeneratedQuestionPaper[]>;
+          guilds?: Record<string, GuildConfig>;
+          state?: Record<string, unknown>;
+        };
+        if (Array.isArray(raw.attempts)) this.attempts = raw.attempts;
+        if (raw.papers) this.papers = new Map(Object.entries(raw.papers));
+        if (raw.guilds) this.guilds = new Map(Object.entries(raw.guilds));
+        if (raw.state) this.state = new Map(Object.entries(raw.state));
+      } catch {
+        // Ignore corrupt file and start fresh
+      }
+    }
+  }
+
+  private flush(): void {
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    fs.writeFileSync(
+      this.filePath,
+      JSON.stringify(
+        {
+          attempts: this.attempts,
+          papers: Object.fromEntries(this.papers),
+          guilds: Object.fromEntries(this.guilds),
+          state: Object.fromEntries(this.state)
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+  }
+
+  override async saveAttempt(record: HomeworkAttemptRecord): Promise<void> {
+    await super.saveAttempt(record);
+    this.flush();
+  }
+
+  override async savePaper(userId: string, paper: GeneratedQuestionPaper): Promise<void> {
+    await super.savePaper(userId, paper);
+    this.flush();
+  }
+
+  override async saveGuildConfig(cfg: GuildConfig): Promise<void> {
+    await super.saveGuildConfig(cfg);
+    this.flush();
+  }
+
+  override async setState<T>(key: string, value: T): Promise<void> {
+    await super.setState(key, value);
+    this.flush();
   }
 }
 
@@ -114,6 +191,22 @@ export class SupabaseStudyDatabase implements StudyDatabase {
     });
     return rows[0] ?? null;
   }
+
+  async setState<T>(key: string, value: T): Promise<void> {
+    await this.request("app_state", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates" },
+      body: JSON.stringify({ key, value })
+    });
+  }
+
+  async getState<T>(key: string): Promise<T | null> {
+    const rows = await this.request<Array<{ key: string; value: T }>>("app_state", {
+      method: "GET",
+      query: `key=eq.${encodeURIComponent(key)}&limit=1`
+    });
+    return rows[0]?.value ?? null;
+  }
 }
 
 /**
@@ -182,6 +275,17 @@ export class MongoStudyDatabase implements StudyDatabase {
     const db = await this.getDb();
     return db.collection<GuildConfig>("guild_configs").findOne({ guildId });
   }
+
+  async setState<T>(key: string, value: T): Promise<void> {
+    const db = await this.getDb();
+    await db.collection("app_state").updateOne({ key }, { $set: { key, value } }, { upsert: true });
+  }
+
+  async getState<T>(key: string): Promise<T | null> {
+    const db = await this.getDb();
+    const doc = await db.collection<{ key: string; value: T }>("app_state").findOne({ key });
+    return doc?.value ?? null;
+  }
 }
 
 export function createDatabaseFromEnv(env = process.env): StudyDatabase {
@@ -190,6 +294,9 @@ export function createDatabaseFromEnv(env = process.env): StudyDatabase {
   }
   if (env.MONGODB_URI) {
     return new MongoStudyDatabase(env.MONGODB_URI, env.MONGODB_DB_NAME ?? "openstudy");
+  }
+  if (env.OPENSTUDY_DB_PATH) {
+    return new JsonFileStudyDatabase(env.OPENSTUDY_DB_PATH);
   }
   return new MemoryStudyDatabase();
 }

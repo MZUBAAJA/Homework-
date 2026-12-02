@@ -3,6 +3,7 @@ import { createAppRuntime } from "./runtime.js";
 import { createApiServer } from "./server.js";
 
 const runtime = createAppRuntime();
+await runtime.initPersistence();
 const { port, publicBaseUrl } = runtime.appConfig;
 
 const { server } = createApiServer(
@@ -45,6 +46,13 @@ if (process.env.DISCORD_TOKEN) {
     browserSemaphore: runtime.browserSemaphore
   });
 }
+
+process.on("SIGINT", () => {
+  void runtime.persistAll().finally(() => process.exit(0));
+});
+process.on("SIGTERM", () => {
+  void runtime.persistAll().finally(() => process.exit(0));
+});
 
 server.listen(port, () => {
   console.log(`${runtime.appConfig.brandName} unified server listening on ${publicBaseUrl} (port ${port})`);

@@ -98,4 +98,19 @@ export class BillingManager {
     }
     return { allowed: false, reason: "locked" };
   }
+
+  exportState(): { grants: PremiumGrant[]; licenceKeys: string[] } {
+    return { grants: [...this.grants.values()], licenceKeys: [...this.licenceKeys] };
+  }
+
+  loadState(state: { grants?: PremiumGrant[]; licenceKeys?: string[] }): void {
+    if (state.grants) {
+      this.grants.clear();
+      for (const g of state.grants) this.grants.set(g.userId, g);
+    }
+    if (state.licenceKeys) {
+      this.licenceKeys.clear();
+      for (const k of state.licenceKeys) this.licenceKeys.add(k);
+    }
+  }
 }

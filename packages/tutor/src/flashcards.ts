@@ -149,4 +149,13 @@ export class FlashcardManager {
       )
     ];
   }
+
+  exportState(): Flashcard[] {
+    return [...this.cards.values()];
+  }
+
+  loadState(items: Flashcard[]): void {
+    this.cards.clear();
+    for (const c of items) this.cards.set(c.id, c);
+  }
 }

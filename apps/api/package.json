@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@openstudy/core": "*",
+    "@openstudy/db": "*",
     "@openstudy/token-fleet": "*",
     "@openstudy/tutor": "*",
     "@openstudy/worker": "*"
