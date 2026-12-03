@@ -106,4 +106,37 @@ describe("Seneca detection & Closed-loop Checkpoint Worker", () => {
     expect(result.verifiedCount).toBe(1);
     expect(result.failedQuestionIds).toEqual(["q2"]);
   });
+
+  it("executes fake_time mode without real waits while advancing simulated study time", async () => {
+    const pool = new KeyPool();
+    const solver = new HomeworkSolver(new FleetClient(pool));
+    const simulatedAdvances: number[] = [];
+
+    const result = await runUrlHomeworkJob(
+      {
+        jobId: "job-fake-1",
+        homeworkUrl: "https://www.sparxmaths.uk/student/",
+        platform: "maths",
+        pacingMode: "fake_time",
+        targetDurationMinutes: 30,
+        questions: [
+          { id: "q1", prompt: "What is 5 + 5?" },
+          { id: "q2", prompt: "What is 6 + 6?" }
+        ]
+      },
+      {
+        solver,
+        browser: {
+          navigate: async () => undefined,
+          submitAnswer: async (qId) => ({ questionId: qId, submitted: true, verifiedCorrect: true }),
+          advanceSimulatedTime: async (ms) => {
+            simulatedAdvances.push(ms);
+          }
+        }
+      }
+    );
+
+    expect(result.solvedCount).toBe(2);
+    expect(simulatedAdvances).toEqual([900_000, 900_000]);
+  });
 });

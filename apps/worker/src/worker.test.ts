@@ -11,7 +11,8 @@ describe("URL Homework Worker", () => {
 
     expect(computePacingSchedule(5, "instant", 30)).toEqual({
       perQuestionDelayMs: 0,
-      correctionDelayMs: 0
+      correctionDelayMs: 0,
+      simulatedStepMs: 0
     });
 
     const interval = computePacingSchedule(4, "interval", 30);

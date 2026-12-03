@@ -492,11 +492,16 @@ export function createApiServer(
           validatedUrl = urlCheck.url.toString();
         }
 
-        const pacingMode: PacingMode = body?.pacingMode === "interval" ? "interval" : "instant";
-        const targetDurationMinutes =
-          pacingMode === "interval" ? Number(body?.targetDurationMinutes ?? 30) : 0;
+        const pacingMode: PacingMode =
+          body?.pacingMode === "interval"
+            ? "interval"
+            : body?.pacingMode === "fake_time"
+              ? "fake_time"
+              : "instant";
+        const needsMinutes = pacingMode === "interval" || pacingMode === "fake_time";
+        const targetDurationMinutes = needsMinutes ? Number(body?.targetDurationMinutes ?? 30) : 0;
         if (
-          pacingMode === "interval" &&
+          needsMinutes &&
           (!Number.isFinite(targetDurationMinutes) ||
             targetDurationMinutes < 1 ||
             targetDurationMinutes > MAX_INTERVAL_MINUTES)

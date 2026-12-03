@@ -39,6 +39,7 @@ export interface SubmissionVerificationResult {
 export interface BrowserPagePort {
   navigate(url: string): Promise<void>;
   submitAnswer(questionId: string, answer: string): Promise<SubmissionVerificationResult | void>;
+  advanceSimulatedTime?(ms: number): Promise<void>;
 }
 
 export type WorkerProgressFn = (event: {
@@ -50,10 +51,11 @@ export type WorkerProgressFn = (event: {
 export interface PacingSchedule {
   perQuestionDelayMs: number;
   correctionDelayMs: number;
+  simulatedStepMs: number;
 }
 
 /**
- * Computes per-question delay and the 2-4 minute delayed self-correction timer.
+ * Computes per-question delay, simulated fake-time step, and the 2-4 minute delayed self-correction timer.
  */
 export function computePacingSchedule(
   questionCount: number,
@@ -61,16 +63,24 @@ export function computePacingSchedule(
   targetDurationMinutes: number
 ): PacingSchedule {
   if (pacingMode === "instant" || questionCount <= 0) {
-    return { perQuestionDelayMs: 0, correctionDelayMs: 0 };
+    return { perQuestionDelayMs: 0, correctionDelayMs: 0, simulatedStepMs: 0 };
   }
   const clampedMins = Math.min(Math.max(1, targetDurationMinutes), MAX_INTERVAL_MINUTES);
   const totalMs = clampedMins * 60_000;
+  if (pacingMode === "fake_time") {
+    return {
+      perQuestionDelayMs: 0,
+      correctionDelayMs: 0,
+      simulatedStepMs: Math.floor(totalMs / questionCount)
+    };
+  }
   // Reserve 2-4 minutes (default 3m) for the realistic self-correction pass when duration allows
   const correctionDelayMs = clampedMins >= 5 ? 180_000 : Math.floor(totalMs * 0.25);
   const remainingMs = Math.max(0, totalMs - correctionDelayMs);
   return {
     perQuestionDelayMs: Math.floor(remainingMs / questionCount),
-    correctionDelayMs
+    correctionDelayMs,
+    simulatedStepMs: 0
   };
 }
 
@@ -163,6 +173,10 @@ export async function runUrlHomeworkJob(
         stage: "answering",
         detail: `Completed question ${i + 1} of ${task.questions.length}${verified === false ? " (needs review)" : ""}`
       });
+    }
+
+    if (schedule.simulatedStepMs > 0) {
+      await deps.browser.advanceSimulatedTime?.(schedule.simulatedStepMs);
     }
 
     if (schedule.perQuestionDelayMs > 0) {

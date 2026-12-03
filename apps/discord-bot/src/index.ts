@@ -492,7 +492,7 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
         new ActionRowBuilder<TextInputBuilder>().addComponents(
           new TextInputBuilder()
             .setCustomId("pacing")
-            .setLabel("Speed: 'instant' or minutes (1 to 150)")
+            .setLabel("Speed: 'instant', 'fake 30', or mins (1-150)")
             .setStyle(TextInputStyle.Short)
             .setValue("instant")
             .setRequired(true)
@@ -564,8 +564,21 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
       const loginTypeRaw = (interaction.fields.getTextInputValue("login_type").trim() || "normal").toLowerCase();
       const pacingRaw = interaction.fields.getTextInputValue("pacing").trim().toLowerCase();
 
-      const pacingMode: PacingMode = pacingRaw === "instant" ? "instant" : "interval";
-      const targetDurationMinutes = pacingMode === "interval" ? Number(pacingRaw) : 0;
+      const isFake = pacingRaw.startsWith("fake");
+      const pacingMode: PacingMode = isFake
+        ? "fake_time"
+        : pacingRaw === "instant"
+          ? "instant"
+          : "interval";
+      const parsedFakeMins = Number(pacingRaw.replace(/^fake(_time)?\s*/i, "").trim() || "30");
+      const targetDurationMinutes =
+        pacingMode === "fake_time"
+          ? Number.isFinite(parsedFakeMins) && parsedFakeMins >= 1
+            ? Math.min(parsedFakeMins, 150)
+            : 30
+          : pacingMode === "interval"
+            ? Number(pacingRaw)
+            : 0;
       const authMode = username.toLowerCase() === "bookmarklet" ? "bookmarklet" : "credentials";
       const loginType = (["normal", "google", "microsoft"].includes(loginTypeRaw)
         ? loginTypeRaw

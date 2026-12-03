@@ -40,7 +40,7 @@ export function buildFaqEmbed(opts: PanelBrandOptions = {}): EmbedBuilder {
       {
         name: "How fast does it complete homework?",
         value:
-          "You can choose Instant mode for immediate completion, or Time Interval mode with a custom duration up to 2 hours 30 minutes (150 minutes), including natural review and correction passes."
+          "You can choose Instant mode for immediate completion, Fake Time mode (`fake 30`) for instant speed with simulated study time logged, or Real-Time Interval mode (1 to 150 minutes) with natural review passes."
       },
       {
         name: "How do I track progress?",
@@ -74,7 +74,7 @@ export function buildQueuePanel(opts: PanelBrandOptions = {}) {
         "",
         "**Notes**",
         "• Get personalised help and revision based on your homework",
-        "• Supports Instant mode or custom intervals up to 2h 30m",
+        "• Supports Instant, Fake Time (`fake 30`), or Real-Time intervals up to 2h 30m",
         "• Live progress updates sent straight to your Discord DMs",
         "• Secure encrypted sessions and one-time bookmarklet login"
       ].join("\n")

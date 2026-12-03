@@ -160,6 +160,29 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
   }
 
   /**
+   * Advances client-side Date.now() and performance.now() offsets for fake-time mode
+   * so homework completes quickly while logging realistic elapsed study duration.
+   */
+  async advanceSimulatedTime(ms: number): Promise<void> {
+    if (!this.page || ms <= 0) return;
+    await this.page.evaluate((delta) => {
+      const w = window as unknown as {
+        __openstudyClockInstalled?: boolean;
+        __openstudyClockOffsetMs?: number;
+      };
+      if (!w.__openstudyClockInstalled) {
+        w.__openstudyClockInstalled = true;
+        w.__openstudyClockOffsetMs = 0;
+        const origDateNow = Date.now.bind(Date);
+        const origPerfNow = performance.now.bind(performance);
+        Date.now = () => origDateNow() + (w.__openstudyClockOffsetMs ?? 0);
+        performance.now = () => origPerfNow() + (w.__openstudyClockOffsetMs ?? 0);
+      }
+      w.__openstudyClockOffsetMs = (w.__openstudyClockOffsetMs ?? 0) + delta;
+    }, ms).catch(() => undefined);
+  }
+
+  /**
    * Checks whether the current page/session is already authenticated on the platform.
    */
   async isLoggedIn(platform: PlatformId): Promise<boolean> {

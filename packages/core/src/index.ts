@@ -35,7 +35,7 @@ export interface FleetKeyRecord {
   lastError?: string;
 }
 
-export type PacingMode = "instant" | "interval";
+export type PacingMode = "instant" | "interval" | "fake_time";
 
 /** Maximum custom interval duration: 2 hours 30 minutes (150 minutes). */
 export const MAX_INTERVAL_MINUTES = 150;

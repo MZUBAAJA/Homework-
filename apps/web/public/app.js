@@ -74,7 +74,8 @@ function setupForms() {
   const pacingSelect = document.getElementById("hw-pacing");
   const intervalBox = document.getElementById("interval-box");
   pacingSelect?.addEventListener("change", () => {
-    intervalBox?.classList.toggle("hidden", pacingSelect.value !== "interval");
+    const showMinutes = pacingSelect.value === "interval" || pacingSelect.value === "fake_time";
+    intervalBox?.classList.toggle("hidden", !showMinutes);
   });
 
   // 1. Homework URL Form

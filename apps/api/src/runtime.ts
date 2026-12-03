@@ -1,4 +1,4 @@
-import { loadAppConfig, type AppConfig, type PlatformId } from "@openstudy/core";
+import { loadAppConfig, type AppConfig, type PacingMode, type PlatformId } from "@openstudy/core";
 import { createDatabaseFromEnv, type StudyDatabase } from "@openstudy/db";
 import { HomeworkSolver } from "@openstudy/solver";
 import { FleetClient, KeyPool } from "@openstudy/token-fleet";
@@ -30,7 +30,7 @@ export interface WebHomeworkJob {
   userId: string;
   homeworkUrl: string;
   platform: string;
-  pacingMode: "instant" | "interval";
+  pacingMode: PacingMode;
   targetDurationMinutes: number;
   status: "queued" | "running" | "completed" | "failed";
   detail?: string;
