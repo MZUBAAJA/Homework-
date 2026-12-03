@@ -13,7 +13,7 @@ import { SUPPORTED_PLATFORMS, type LoginType, type PacingMode, type PlatformId }
 import { FreeTrialManager } from "@openstudy/api/src/antiAlt.js";
 import type { BookmarkletStore } from "@openstudy/api/src/bookmarklet.js";
 import { BookmarkletStore as DefaultBookmarkletStore } from "@openstudy/api/src/bookmarklet.js";
-import { BillingManager, loadBillingConfigFromEnv } from "@openstudy/billing";
+import { BillingManager, loadBillingConfigFromEnv } from "@openstudy/api/src/billing.js";
 import { HomeworkSolver } from "@openstudy/solver";
 import { FleetClient, KeyPool } from "@openstudy/token-fleet";
 import {

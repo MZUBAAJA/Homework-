@@ -83,7 +83,7 @@ export class HomeworkSolver {
 
     const res = await this.fleet.generate({
       task: taskKind,
-      temperature: isMcq || mathRes || taskKind === "reasoning_math" ? 0 : 0.25,
+      temperature: isMcq || mathRes || taskKind === "reasoning_math" ? 0 : 0.55,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt }

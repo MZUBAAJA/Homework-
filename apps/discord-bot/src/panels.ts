@@ -6,7 +6,7 @@ import {
   StringSelectMenuBuilder
 } from "discord.js";
 import { SUPPORTED_PLATFORMS, type HomeworkAttemptRecord } from "@openstudy/core";
-import type { BillingConfig } from "@openstudy/billing";
+import type { BillingConfig } from "@openstudy/api/src/billing.js";
 import type { Flashcard } from "@openstudy/tutor";
 
 export interface PanelBrandOptions {

@@ -16,7 +16,7 @@ import {
   buildWelcomePanel,
   type PanelBrandOptions
 } from "./panels.js";
-import type { BillingManager } from "@openstudy/billing";
+import type { BillingManager } from "@openstudy/api/src/billing.js";
 import type { QueueManager } from "./queueManager.js";
 import { buildTicketPanel } from "./ticketPanel.js";
 
