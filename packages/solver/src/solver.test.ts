@@ -32,6 +32,20 @@ describe("humanizeText", () => {
     expect(clean.toLowerCase()).not.toContain("testament");
     expect(clean.split(/\n\s*\n/).length).toBe(2);
   });
+
+  it("strips AI preambles, sign-offs, markdown, semicolons, formal verbs, and applies contractions", () => {
+    const raw =
+      "Sure! **Cells** utilize glucose; therefore, it is important that they do not run out. Hope this helps!";
+    const clean = humanizeText(raw);
+    expect(clean.toLowerCase()).not.toContain("sure!");
+    expect(clean.toLowerCase()).not.toContain("utilize");
+    expect(clean.toLowerCase()).not.toContain("therefore");
+    expect(clean.toLowerCase()).not.toContain("hope this helps");
+    expect(clean).not.toContain("**");
+    expect(clean).not.toContain(";");
+    expect(clean.toLowerCase()).toContain("it's");
+    expect(clean.toLowerCase()).toContain("don't");
+  });
 });
 
 describe("HomeworkSolver", () => {

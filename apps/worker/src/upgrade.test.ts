@@ -107,10 +107,11 @@ describe("Seneca detection & Closed-loop Checkpoint Worker", () => {
     expect(result.failedQuestionIds).toEqual(["q2"]);
   });
 
-  it("executes fake_time mode without real waits while advancing simulated study time", async () => {
+  it("executes fake_time mode with jittered server-side delays and simulated engagement", async () => {
     const pool = new KeyPool();
     const solver = new HomeworkSolver(new FleetClient(pool));
     const simulatedAdvances: number[] = [];
+    const sleeps: number[] = [];
 
     const result = await runUrlHomeworkJob(
       {
@@ -126,6 +127,9 @@ describe("Seneca detection & Closed-loop Checkpoint Worker", () => {
       },
       {
         solver,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
         browser: {
           navigate: async () => undefined,
           submitAnswer: async (qId) => ({ questionId: qId, submitted: true, verifiedCorrect: true }),
@@ -138,5 +142,7 @@ describe("Seneca detection & Closed-loop Checkpoint Worker", () => {
 
     expect(result.solvedCount).toBe(2);
     expect(simulatedAdvances).toEqual([900_000, 900_000]);
+    expect(sleeps.length).toBe(2);
+    expect(sleeps.every((ms) => ms >= 2_250 && ms <= 18_000)).toBe(true);
   });
 });

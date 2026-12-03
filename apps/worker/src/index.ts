@@ -68,8 +68,10 @@ export function computePacingSchedule(
   const clampedMins = Math.min(Math.max(1, targetDurationMinutes), MAX_INTERVAL_MINUTES);
   const totalMs = clampedMins * 60_000;
   if (pacingMode === "fake_time") {
+    // Keep server-side gaps realistic (3s-12s per question) so submissions never look like 0ms bot bursts
+    const realisticGapMs = Math.min(12_000, Math.max(3_000, Math.floor((totalMs * 0.15) / questionCount)));
     return {
-      perQuestionDelayMs: 0,
+      perQuestionDelayMs: realisticGapMs,
       correctionDelayMs: 0,
       simulatedStepMs: Math.floor(totalMs / questionCount)
     };
@@ -180,7 +182,8 @@ export async function runUrlHomeworkJob(
     }
 
     if (schedule.perQuestionDelayMs > 0) {
-      await sleep(schedule.perQuestionDelayMs);
+      const jitterFactor = 0.75 + Math.random() * 0.5;
+      await sleep(Math.round(schedule.perQuestionDelayMs * jitterFactor));
     }
   }
 

@@ -160,26 +160,16 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
   }
 
   /**
-   * Advances client-side Date.now() and performance.now() offsets for fake-time mode
-   * so homework completes quickly while logging realistic elapsed study duration.
+   * Simulates natural student reading/focus activity (mouse movement, scroll, focus)
+   * without tampering with native Date.now() vs new Date() invariants.
    */
   async advanceSimulatedTime(ms: number): Promise<void> {
     if (!this.page || ms <= 0) return;
-    await this.page.evaluate((delta) => {
-      const w = window as unknown as {
-        __openstudyClockInstalled?: boolean;
-        __openstudyClockOffsetMs?: number;
-      };
-      if (!w.__openstudyClockInstalled) {
-        w.__openstudyClockInstalled = true;
-        w.__openstudyClockOffsetMs = 0;
-        const origDateNow = Date.now.bind(Date);
-        const origPerfNow = performance.now.bind(performance);
-        Date.now = () => origDateNow() + (w.__openstudyClockOffsetMs ?? 0);
-        performance.now = () => origPerfNow() + (w.__openstudyClockOffsetMs ?? 0);
-      }
-      w.__openstudyClockOffsetMs = (w.__openstudyClockOffsetMs ?? 0) + delta;
-    }, ms).catch(() => undefined);
+    await this.page.mouse.move(120 + Math.random() * 240, 140 + Math.random() * 180).catch(() => undefined);
+    await this.page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 160, clientY: 180 }));
+    }).catch(() => undefined);
   }
 
   /**
@@ -589,8 +579,9 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
     if (!interacted) {
       const input = scope.locator(this.activeConfig.answerInputSelector).first();
       if ((await input.count()) > 0) {
-        if (options?.humanTyping) {
-          await typeLikeHuman(input, answer, options.sleep);
+        const useHumanTyping = options?.humanTyping ?? true;
+        if (useHumanTyping) {
+          await typeLikeHuman(input, answer, options?.sleep);
         } else {
           await input.fill(answer);
         }
