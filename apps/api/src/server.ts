@@ -108,6 +108,8 @@ export function createApiServer(
     paperGenerator,
     accountStore,
     scheduleManager,
+    schoolDiscovery,
+    jobQueue,
     billing
   } = runtime;
 
@@ -247,6 +249,47 @@ export function createApiServer(
         }
       }
 
+      if (url.pathname === "/api/revision/chat" && req.method === "POST") {
+        if (!session) return sendJson(res, 401, { error: "Authentication required." });
+        if (!billing.hasAccess(session.userId).allowed) {
+          return sendJson(res, 402, { error: "Premium or active 14-day Free Trial required." });
+        }
+        if (!llmQuotaLimiter.allow(`llm:${session.userId}`, 30, 60 * 60_000)) {
+          return sendJson(res, 429, { error: "Hourly AI study quota reached. Try again later." });
+        }
+        const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
+        if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
+        const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        const topic = clampStr(body.topic, 120) || "General Revision";
+        const question = clampStr(body.question, 800);
+        if (!question) return sendJson(res, 400, { error: "question is required." });
+        const history = Array.isArray(body.history)
+          ? body.history
+              .filter(
+                (h): h is { role: "user" | "assistant"; content: string } =>
+                  Boolean(
+                    h &&
+                      typeof h === "object" &&
+                      ((h as { role?: unknown }).role === "user" || (h as { role?: unknown }).role === "assistant") &&
+                      typeof (h as { content?: unknown }).content === "string"
+                  )
+              )
+              .slice(-8)
+          : undefined;
+        try {
+          const result = await revisionTeacher.askFollowUp({
+            userId: session.userId,
+            topic,
+            question,
+            history,
+            gradeOrClass: clampStr(body.gradeOrClass, 60) || undefined
+          });
+          return sendJson(res, 200, result);
+        } catch (err) {
+          return sendJson(res, 503, { error: err instanceof Error ? err.message : "Add LLM API keys to .env first." });
+        }
+      }
+
       if (url.pathname === "/api/papers/generate" && req.method === "POST") {
         if (!session) return sendJson(res, 401, { error: "Authentication required." });
         if (!billing.hasAccess(session.userId).allowed) {
@@ -313,6 +356,17 @@ export function createApiServer(
         });
       }
 
+      if (url.pathname === "/api/schools/search" && req.method === "GET") {
+        const q = clampStr(url.searchParams.get("q"), 120);
+        if (!q || q.length < 2) {
+          return sendJson(res, 400, { error: "Query parameter q (min 2 chars) is required." });
+        }
+        const rawPlatform = clampStr(url.searchParams.get("platform"), 40) || "maths";
+        const platform = (VALID_PLATFORMS.has(rawPlatform) ? rawPlatform : "maths") as PlatformId;
+        const matches = await schoolDiscovery.searchSchools(q, platform);
+        return sendJson(res, 200, { matches });
+      }
+
       if (url.pathname === "/api/flashcards" && req.method === "GET") {
         if (!session) return sendJson(res, 401, { error: "Sign in to view your profile flashcards." });
         const cards = flashcardManager.listUserCards(session.userId);
@@ -331,9 +385,33 @@ export function createApiServer(
         const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
         const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        const mode = clampStr(body.mode, 30) || (body.topic ? "new_topic" : "past_revision");
+        const subject = clampStr(body.subject, 80) || "General";
         const topic = clampStr(body.topic, 200) || undefined;
-        const cards = await flashcardManager.generateForUser(session.userId, topic);
-        return sendJson(res, 201, { cards });
+        const count = Math.min(Math.max(Number(body.count ?? 4) || 4, 1), 12);
+
+        let cards;
+        if (mode === "homework" && Array.isArray(body.items)) {
+          const items = body.items
+            .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"))
+            .slice(0, 12)
+            .map((x) => ({
+              subject: clampStr(x.subject, 80) || subject,
+              topic: clampStr(x.topic, 120) || topic || "Homework Review",
+              questionPrompt: clampStr(x.questionPrompt, 260),
+              answer: clampStr(x.answer, 260) || undefined
+            }));
+          cards = await flashcardManager.generateFromHomework(session.userId, items, count);
+        } else if (mode === "new_topic" && topic) {
+          cards = await flashcardManager.generateFromNewTopic(session.userId, subject, topic, count);
+        } else if (mode === "past_revision") {
+          cards = await flashcardManager.generateFromPastRevisions(session.userId, count);
+        } else {
+          cards = await flashcardManager.generateForUser(session.userId, topic, count);
+        }
+
+        await runtime.persistAll().catch(() => undefined);
+        return sendJson(res, 201, { cards, mode });
       }
 
       if (url.pathname === "/api/flashcards/review" && req.method === "POST") {
@@ -397,14 +475,21 @@ export function createApiServer(
         if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
 
         const body = await readJsonBody(req).catch(() => null);
-        const rawUrl = clampStr(body?.homeworkUrl, 1000);
-        if (!rawUrl) return sendJson(res, 400, { error: "homeworkUrl is required." });
-        const urlCheck = await validateHomeworkUrlAsync(rawUrl);
-        if (!urlCheck.ok) return sendJson(res, 400, { error: urlCheck.error });
-
         const platform = clampStr(body?.platform, 40) || "auto";
         if (platform !== "auto" && !VALID_PLATFORMS.has(platform)) {
           return sendJson(res, 400, { error: "Unsupported platform." });
+        }
+
+        const rawUrl = clampStr(body?.homeworkUrl, 1000);
+        if (!rawUrl && platform === "auto") {
+          return sendJson(res, 400, { error: "homeworkUrl or a specific platform is required." });
+        }
+
+        let validatedUrl = "";
+        if (rawUrl) {
+          const urlCheck = await validateHomeworkUrlAsync(rawUrl);
+          if (!urlCheck.ok) return sendJson(res, 400, { error: urlCheck.error });
+          validatedUrl = urlCheck.url.toString();
         }
 
         const pacingMode: PacingMode = body?.pacingMode === "interval" ? "interval" : "instant";
@@ -419,10 +504,27 @@ export function createApiServer(
           return sendJson(res, 400, { error: `targetDurationMinutes must be 1..${MAX_INTERVAL_MINUTES}.` });
         }
 
-        const job: WebHomeworkJob = {
-          jobId: crypto.randomUUID().slice(0, 12),
+        const jobId = crypto.randomUUID().slice(0, 12);
+        const resolvedPlatform = (platform === "auto" ? "maths" : platform) as PlatformId;
+        const enqueued = jobQueue.enqueue({
+          jobId,
           userId: session.userId,
-          homeworkUrl: urlCheck.url.toString(),
+          homeworkUrl: validatedUrl || undefined,
+          platform: resolvedPlatform,
+          pacingMode,
+          targetDurationMinutes
+        });
+        if (!enqueued.ok) {
+          return sendJson(res, 409, { error: enqueued.reason, activeJobId: enqueued.activeJobId });
+        }
+
+        const workerId = `api-worker-${process.pid}`;
+        jobQueue.acquireLease(workerId);
+
+        const job: WebHomeworkJob = {
+          jobId,
+          userId: session.userId,
+          homeworkUrl: validatedUrl,
           platform,
           pacingMode,
           targetDurationMinutes,
@@ -431,12 +533,17 @@ export function createApiServer(
         webJobs.set(job.jobId, job);
 
         void webJobExecutor(job)
-          .then(() => {
+          .then(async () => {
             job.status = "completed";
+            jobQueue.complete(job.jobId, workerId, "Completed");
+            await runtime.persistAll().catch(() => undefined);
           })
-          .catch((err) => {
+          .catch(async (err) => {
+            const msg = err instanceof Error ? err.message : "Execution failed";
             job.status = "failed";
-            job.detail = err instanceof Error ? err.message : "Execution failed";
+            job.detail = msg;
+            jobQueue.fail(job.jobId, workerId, msg);
+            await runtime.persistAll().catch(() => undefined);
           });
 
         return sendJson(res, 201, job);
@@ -445,7 +552,7 @@ export function createApiServer(
       if (url.pathname.startsWith("/api/homework/status/") && req.method === "GET") {
         if (!session) return sendJson(res, 401, { error: "Authentication required." });
         const jobId = url.pathname.replace("/api/homework/status/", "");
-        const job = webJobs.get(jobId);
+        const job = webJobs.get(jobId) ?? jobQueue.getJob(jobId);
         if (!job || job.userId !== session.userId) return sendJson(res, 404, { error: "Job not found." });
         return sendJson(res, 200, job);
       }

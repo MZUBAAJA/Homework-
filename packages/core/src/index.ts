@@ -48,6 +48,7 @@ export type PlatformId =
   | "maths"
   | "reader"
   | "science"
+  | "seneca"
   | "languagenut"
   | "bedrock"
   | "educake"
@@ -71,6 +72,7 @@ export const SUPPORTED_PLATFORMS: PlatformInfo[] = [
   { id: "maths", name: "Maths", description: "Sparx Maths", requiresSchool: true, status: "working" },
   { id: "reader", name: "Reader", description: "Sparx Reader", requiresSchool: true, status: "working" },
   { id: "science", name: "Science", description: "Sparx Science", requiresSchool: true, status: "working" },
+  { id: "seneca", name: "Seneca", description: "Seneca Learning", requiresSchool: false, status: "working" },
   { id: "languagenut", name: "LanguageNut", description: "LanguageNut MFL", requiresSchool: false, status: "working" },
   { id: "bedrock", name: "Bedrock", description: "Bedrock Learning", requiresSchool: false, status: "working" },
   { id: "educake", name: "Educake", description: "Educake Quizzes", requiresSchool: false, status: "working" },
@@ -82,6 +84,16 @@ export const SUPPORTED_PLATFORMS: PlatformInfo[] = [
   { id: "sentencebuilders", name: "SentenceBuilders", description: "SentenceBuilders", requiresSchool: false, status: "working" },
   { id: "activehub", name: "ActiveHub", description: "Pearson ActiveHub", requiresSchool: false, status: "working" }
 ];
+
+export interface SchoolMatch {
+  name: string;
+  town?: string;
+  postcode?: string;
+  website?: string;
+  platformLoginUrl?: string;
+  ssoHint?: LoginType;
+  source: "cache" | "sparx_directory" | "web_search" | "user_input";
+}
 
 export interface HomeworkAttemptRecord {
   id: string;

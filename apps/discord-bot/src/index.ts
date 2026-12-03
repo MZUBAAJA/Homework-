@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import {
   ActionRowBuilder,
+  ChannelType,
   Client,
   GatewayIntentBits,
   ModalBuilder,
@@ -367,6 +368,38 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
         return;
       }
 
+      if (interaction.customId === "revision:start") {
+        if (!billing.hasAccess(unifiedId).allowed) {
+          await interaction.reply({
+            content:
+              "AI Revision Sessions are exclusive to Premium, Lifetime, and Active Free Trial members. Use `/freetrial` or redeem a licence key first.",
+            ephemeral: true
+          });
+          return;
+        }
+        const modal = new ModalBuilder()
+          .setCustomId("revision:start_modal")
+          .setTitle("Start AI Revision Session");
+        modal.addComponents(
+          new ActionRowBuilder<TextInputBuilder>().addComponents(
+            new TextInputBuilder()
+              .setCustomId("topic")
+              .setLabel("Topic or Chapter (e.g. Quadratics, Mitosis)")
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true)
+          ),
+          new ActionRowBuilder<TextInputBuilder>().addComponents(
+            new TextInputBuilder()
+              .setCustomId("grade")
+              .setLabel("Grade / Exam Board (e.g. GCSE AQA, Year 10)")
+              .setStyle(TextInputStyle.Short)
+              .setRequired(false)
+          )
+        );
+        await interaction.showModal(modal);
+        return;
+      }
+
       if (interaction.customId === "queue:check") {
         const jobs = queueManager.getUserJobs(interaction.user.id);
         const summary =
@@ -467,6 +500,46 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
       );
 
       await interaction.showModal(modal);
+      return;
+    }
+
+    if (interaction.isModalSubmit() && interaction.customId === "revision:start_modal") {
+      const topic = interaction.fields.getTextInputValue("topic").trim();
+      const gradeOrClass = interaction.fields.getTextInputValue("grade").trim() || undefined;
+      await interaction.deferReply({ ephemeral: true });
+
+      const lesson = await teacher.teachImportantTopic({
+        userId: unifiedId,
+        chosenTopic: topic,
+        gradeOrClass
+      });
+
+      const websiteUrl = `${publicBaseUrl.replace(/\/$/, "")}/#revision`;
+      const channel = interaction.channel;
+      if (channel && channel.type === ChannelType.GuildText) {
+        try {
+          const thread = await channel.threads.create({
+            name: `revision-${interaction.user.username}-${topic.slice(0, 24)}`,
+            autoArchiveDuration: 1440,
+            type: ChannelType.PrivateThread,
+            invitable: false
+          });
+          await thread.members.add(interaction.user.id).catch(() => undefined);
+          await thread.send(
+            `Welcome <@${interaction.user.id}>! Your private AI Revision session for **${lesson.topic}** is ready.\n\n${lesson.lessonText.slice(0, 1750)}\n\nContinue on the website anytime: ${websiteUrl}`
+          );
+          await interaction.editReply({
+            content: `Private study channel created: <#${thread.id}> (or continue on the website: ${websiteUrl})`
+          });
+          return;
+        } catch {
+          // Fall back to ephemeral reply if bot lacks Manage Threads permission
+        }
+      }
+
+      await interaction.editReply({
+        content: `**AI Revision: ${lesson.topic}**\n\n${lesson.lessonText.slice(0, 1750)}\n\nWebsite revision workspace: ${websiteUrl}`
+      });
       return;
     }
 

@@ -17,11 +17,11 @@ export interface RevisionLesson {
 }
 
 export const STRICT_REVISION_SYSTEM_PROMPT = [
-  "You are an expert, patient tutor creating revision notes.",
-  "STRICT RULE 1: Explain the concept so simply and clearly that even a 5 year old can understand it.",
-  "STRICT RULE 2: Always include at least one relatable real life everyday example (like sharing pizza, pocket money, riding a bike, or building blocks).",
-  "STRICT RULE 3: Organize the output into: 1) Simple Idea (like I am 5), 2) Real Life Example, 3) Key Revision Notes (easy bullet points), 4) Two Quick Practice Questions with Answers.",
-  "STRICT RULE 4: Do NOT use hard English words, fancy vocabulary, AI buzzwords, or emojis. Always use the easiest everyday terms."
+  "You are an elite GCSE, A-Level, and KS3 subject specialist tutor.",
+  "ACCURACY RULE 1: Verify every formula, unit, balanced equation, definition, and calculation step-by-step before outputting. Never guess or fabricate facts.",
+  "ACCURACY RULE 2: Align strictly to official exam-board mark schemes and clear pedagogical logic.",
+  "CLARITY RULE 3: Explain simply with at least one concrete everyday example, then give concise high-yield revision bullets and 2 active-recall practice questions with full worked answers.",
+  "STYLE RULE 4: Do NOT use emojis, AI buzzwords, or unnecessary filler. Use direct, accurate, student-friendly language."
 ].join("\n");
 
 export class RevisionTeacher {
@@ -80,5 +80,44 @@ export class RevisionTeacher {
       importantTopics,
       lessonText: res.text.trim()
     };
+  }
+
+  /**
+   * Answers follow-up questions inside an interactive Discord or Website revision session.
+   */
+  async askFollowUp(options: {
+    userId: string;
+    topic: string;
+    question: string;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+    gradeOrClass?: string;
+  }): Promise<{ reply: string; topic: string }> {
+    const cleanTopic = options.topic.trim().slice(0, 120) || "General Revision";
+    const cleanQuestion = options.question.trim().slice(0, 800);
+    const recentHistory = (options.history ?? []).slice(-8).map((m) => ({
+      role: m.role,
+      content: m.content.slice(0, 1000)
+    }));
+
+    const res = await this.fleet.generate({
+      task: "reasoning_math",
+      messages: [
+        {
+          role: "system",
+          content: [
+            STRICT_REVISION_SYSTEM_PROMPT,
+            `Active revision topic: ${cleanTopic}.`,
+            options.gradeOrClass ? `Level / Exam Board: ${options.gradeOrClass}.` : "",
+            "Answer the student's follow-up question accurately with step-by-step logic, then end with one short active-recall check question."
+          ]
+            .filter(Boolean)
+            .join("\n")
+        },
+        ...recentHistory,
+        { role: "user", content: cleanQuestion }
+      ]
+    });
+
+    return { reply: res.text.trim(), topic: cleanTopic };
   }
 }

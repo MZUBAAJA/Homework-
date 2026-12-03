@@ -14,6 +14,7 @@ import {
   buildPlatformSelectRow,
   buildPremiumPanel,
   buildQueuePanel,
+  buildRevisionPanel,
   buildRevisionSelectorPanel,
   buildWelcomePanel
 } from "./panels.js";
@@ -207,5 +208,14 @@ describe("QueueManager", () => {
     expect(executedIds).toContain(job.jobId);
     expect(job.status).toBe("completed");
     expect(job.password).toBeUndefined();
+  });
+
+  it("builds the AI Revision embed with Start Revision Session and Website buttons", () => {
+    const panel = buildRevisionPanel({ brandName: "OpenStudy", publicBaseUrl: "https://study.example.com" });
+    const json = panel.embeds[0]!.toJSON();
+    expect(json.title).toBe("OpenStudy AI Revision");
+    expect(json.fields?.[0]?.value).toContain("Active Recall & Quizzing");
+    expect(json.fields?.[0]?.value).toContain("Private Study Channel");
+    expect(panel.components[0]?.components).toHaveLength(2);
   });
 });

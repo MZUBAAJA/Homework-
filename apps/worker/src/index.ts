@@ -1,14 +1,22 @@
 import { MAX_INTERVAL_MINUTES, type PacingMode, type PlatformId } from "@openstudy/core";
 import type { HomeworkSolver } from "@openstudy/solver";
-export { PlaywrightPlatformBridge, type StudentLoginCredentials } from "./playwrightBridge.js";
+export {
+  closeWarmBrowserPool,
+  PlaywrightPlatformBridge,
+  type BridgeLaunchOptions,
+  type LoginAttemptResult,
+  type StudentLoginCredentials
+} from "./playwrightBridge.js";
 export { PLATFORM_BRIDGE_CONFIGS } from "./platformRegistry.js";
 export { WeeklyScheduleManager, type WeeklyScheduleRule } from "./scheduler.js";
+export { inferLoginTypeFromEmail, SchoolDiscoveryService } from "./schoolDiscovery.js";
 
 export interface UrlHomeworkQuestion {
   id: string;
   prompt: string;
   subject?: string;
   options?: string[];
+  bookworkCode?: string;
 }
 
 export interface UrlHomeworkTask {
@@ -18,11 +26,19 @@ export interface UrlHomeworkTask {
   pacingMode: PacingMode;
   targetDurationMinutes: number;
   questions: UrlHomeworkQuestion[];
+  startFromQuestionIndex?: number;
+}
+
+export interface SubmissionVerificationResult {
+  questionId: string;
+  submitted: boolean;
+  verifiedCorrect?: boolean;
+  feedbackText?: string;
 }
 
 export interface BrowserPagePort {
   navigate(url: string): Promise<void>;
-  submitAnswer(questionId: string, answer: string): Promise<void>;
+  submitAnswer(questionId: string, answer: string): Promise<SubmissionVerificationResult | void>;
 }
 
 export type WorkerProgressFn = (event: {
@@ -63,6 +79,7 @@ export function detectPlatformFromUrl(rawUrl: string): PlatformId | null {
   if (host.includes("sparxmaths")) return "maths";
   if (host.includes("sparxreader")) return "reader";
   if (host.includes("sparxscience")) return "science";
+  if (host.includes("seneca")) return "seneca";
   if (host.includes("languagenut")) return "languagenut";
   if (host.includes("bedrock")) return "bedrock";
   if (host.includes("educake")) return "educake";
@@ -80,7 +97,8 @@ export function detectPlatformFromUrl(rawUrl: string): PlatformId | null {
  * Executes homework directly on the user-supplied URL:
  * 1) Navigates to homeworkUrl
  * 2) Solves each question via HomeworkSolver (no hyphens/emojis/buzzwords, AI-trap shielded)
- * 3) Optionally plants a minor mistake on Q1 in interval mode, continues, and corrects it after 2-4 mins
+ * 3) Supports checkpoint resume and tracks native platform verification feedback
+ * 4) Optionally plants a minor mistake on Q1 in interval mode, continues, and corrects it after 2-4 mins
  */
 export async function runUrlHomeworkJob(
   task: UrlHomeworkTask,
@@ -89,11 +107,18 @@ export async function runUrlHomeworkJob(
     browser: BrowserPagePort;
     sleep?: (ms: number) => Promise<void>;
     onProgress?: WorkerProgressFn;
+    onCheckpoint?: (completedIndex: number, questionId: string, verifiedCorrect?: boolean) => Promise<void> | void;
   }
-): Promise<{ solvedCount: number; correctedCount: number }> {
+): Promise<{
+  solvedCount: number;
+  correctedCount: number;
+  verifiedCount: number;
+  failedQuestionIds: string[];
+}> {
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const startIdx = Math.max(0, task.startFromQuestionIndex ?? 0);
   const schedule = computePacingSchedule(
-    task.questions.length,
+    Math.max(1, task.questions.length - startIdx),
     task.pacingMode,
     task.targetDurationMinutes
   );
@@ -106,8 +131,10 @@ export async function runUrlHomeworkJob(
   await deps.browser.navigate(task.homeworkUrl);
 
   const pendingCorrections: Array<{ id: string; correctedAnswer: string }> = [];
+  let verifiedCount = 0;
+  const failedQuestionIds: string[] = [];
 
-  for (let i = 0; i < task.questions.length; i++) {
+  for (let i = startIdx; i < task.questions.length; i++) {
     const q = task.questions[i]!;
     const solved = await deps.solver.solve({
       questionText: q.prompt,
@@ -126,11 +153,15 @@ export async function runUrlHomeworkJob(
         detail: `Submitted initial draft for Q1, continuing and will review in 2-4 mins.`
       });
     } else {
-      await deps.browser.submitAnswer(q.id, solved.answer);
+      const res = await deps.browser.submitAnswer(q.id, solved.answer);
+      const verified = res ? res.verifiedCorrect : undefined;
+      if (verified === true) verifiedCount++;
+      if (verified === false) failedQuestionIds.push(q.id);
+      await deps.onCheckpoint?.(i + 1, q.id, verified);
       await deps.onProgress?.({
         jobId: task.jobId,
         stage: "answering",
-        detail: `Completed question ${i + 1} of ${task.questions.length}`
+        detail: `Completed question ${i + 1} of ${task.questions.length}${verified === false ? " (needs review)" : ""}`
       });
     }
 
@@ -144,7 +175,8 @@ export async function runUrlHomeworkJob(
       await sleep(schedule.correctionDelayMs);
     }
     for (const item of pendingCorrections) {
-      await deps.browser.submitAnswer(item.id, item.correctedAnswer);
+      const res = await deps.browser.submitAnswer(item.id, item.correctedAnswer);
+      if (res?.verifiedCorrect === true) verifiedCount++;
     }
     await deps.onProgress?.({
       jobId: task.jobId,
@@ -160,7 +192,9 @@ export async function runUrlHomeworkJob(
   });
 
   return {
-    solvedCount: task.questions.length,
-    correctedCount: pendingCorrections.length
+    solvedCount: task.questions.length - startIdx,
+    correctedCount: pendingCorrections.length,
+    verifiedCount,
+    failedQuestionIds
   };
 }

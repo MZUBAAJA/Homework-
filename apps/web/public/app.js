@@ -165,21 +165,63 @@ function setupForms() {
       : `Error: ${data.error || "Failed to generate paper"}`;
   });
 
-  // 5. Revision Form
+  // 5. Revision Session Form + Interactive Follow-Up Chat
   const revForm = document.getElementById("revision-form");
   const revOut = document.getElementById("revision-output");
+  const revChatForm = document.getElementById("rev-chat-form");
+  let activeRevTopic = "Core Revision";
+  let activeRevGrade = "";
+  let revHistory = [];
+
   revForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!revOut) return;
     revOut.classList.remove("hidden");
-    revOut.textContent = "Creating easy revision notes...";
+    revOut.textContent = "Starting AI revision session...";
     const fd = new FormData(revForm);
+    activeRevGrade = String(fd.get("gradeOrClass") || "");
     const { ok, data } = await postJson("/api/tutor/revise", {
       chosenTopic: String(fd.get("chosenTopic") || "") || undefined,
+      gradeOrClass: activeRevGrade || undefined,
       referenceUrl: String(fd.get("referenceUrl") || "") || undefined
     });
-    revOut.textContent = ok ? `${data.topic}\n\n${data.lessonText}` : `Error: ${data.error || "Failed"}`;
+    if (ok) {
+      activeRevTopic = data.topic || "Revision";
+      revHistory = [{ role: "assistant", content: data.lessonText }];
+      revOut.textContent = `${activeRevTopic}\n\n${data.lessonText}`;
+      revChatForm?.classList.remove("hidden");
+    } else {
+      revOut.textContent = `Error: ${data.error || "Failed"}`;
+    }
   });
+
+  revChatForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!revOut) return;
+    const fd = new FormData(revChatForm);
+    const question = String(fd.get("question") || "").trim();
+    if (!question) return;
+    revOut.textContent += `\n\nYou: ${question}\nTutor: Thinking...`;
+    const { ok, data } = await postJson("/api/revision/chat", {
+      topic: activeRevTopic,
+      gradeOrClass: activeRevGrade || undefined,
+      question,
+      history: revHistory
+    });
+    if (ok) {
+      revHistory.push({ role: "user", content: question }, { role: "assistant", content: data.reply });
+      revOut.textContent = revOut.textContent.replace(/\nTutor: Thinking\.\.\.$/, `\nTutor: ${data.reply}`);
+      revChatForm.reset();
+    } else {
+      revOut.textContent += `\nError: ${data.error || "Failed"}`;
+    }
+  });
+
+  if (window.location.hash === "#revision") {
+    document.querySelector('[data-tab="revision"]')?.click();
+  } else if (window.location.hash === "#flashcards") {
+    document.querySelector('[data-tab="flashcards"]')?.click();
+  }
 }
 
 function setupFlashcards() {
@@ -227,6 +269,7 @@ function setupFlashcards() {
     e.preventDefault();
     const fd = new FormData(genForm);
     const { ok } = await postJson("/api/flashcards/generate", {
+      mode: String(fd.get("mode") || "past_revision"),
       topic: String(fd.get("topic") || "").trim() || undefined
     });
     if (ok) await loadDeck();

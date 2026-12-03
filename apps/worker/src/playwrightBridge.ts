@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import type { LoginType, PlatformId } from "@openstudy/core";
-import type { BrowserPagePort, UrlHomeworkQuestion } from "./index.js";
+import type { BrowserPagePort, SubmissionVerificationResult, UrlHomeworkQuestion } from "./index.js";
 import { PLATFORM_BRIDGE_CONFIGS, type PlatformBridgeConfig } from "./platformRegistry.js";
+import { inferLoginTypeFromEmail, SchoolDiscoveryService } from "./schoolDiscovery.js";
 
 export interface StudentLoginCredentials {
   platform: PlatformId;
@@ -17,6 +18,16 @@ export interface LoginAttemptResult {
   ok: boolean;
   needsHumanAction?: boolean;
   reason?: string;
+  usedCachedSession?: boolean;
+  resolvedSchoolName?: string;
+  resolvedLoginUrl?: string;
+}
+
+export interface BridgeLaunchOptions {
+  headless?: boolean;
+  storageStateJson?: string;
+  fastMode?: boolean;
+  useWarmPool?: boolean;
 }
 
 export function resolveBrowserExecutable(): string | undefined {
@@ -34,34 +45,108 @@ export function resolveBrowserExecutable(): string | undefined {
   return undefined;
 }
 
+const warmBrowsers = new Map<string, Promise<Browser>>();
+
+async function acquireWarmBrowser(headless: boolean): Promise<Browser> {
+  const key = headless ? "headless" : "headed";
+  const existing = warmBrowsers.get(key);
+  if (existing) {
+    const b = await existing.catch(() => null);
+    if (b && b.isConnected()) return b;
+    warmBrowsers.delete(key);
+  }
+  const executablePath = resolveBrowserExecutable();
+  const launched = chromium.launch({
+    headless,
+    ...(executablePath ? { executablePath } : { channel: "msedge" })
+  });
+  warmBrowsers.set(key, launched);
+  return launched;
+}
+
+export async function closeWarmBrowserPool(): Promise<void> {
+  const entries = Array.from(warmBrowsers.values());
+  warmBrowsers.clear();
+  await Promise.all(entries.map(async (p) => (await p.catch(() => null))?.close().catch(() => undefined)));
+}
+
 /**
  * Real Playwright browser bridge supporting:
- * 1) Encrypted student credentials (School + Email/Gmail + Password + Normal/Google/Microsoft form)
- * 2) Bookmarklet cookie injection
- * 3) Live DOM question extraction & answer submission on any homework URL
+ * 1) Encrypted storageState session caching & warm browser pooling for sub-second repeat logins
+ * 2) School discovery + autocomplete selection & Normal/Google/Microsoft SSO flows
+ * 3) Bookmarklet cookie injection
+ * 4) Live DOM question extraction, Sparx bookwork capture & closed-loop answer verification
  */
 export class PlaywrightPlatformBridge implements BrowserPagePort {
   private browser: Browser | null = null;
+  private ownsBrowser = false;
   private context: BrowserContext | null = null;
   private page: Page | null = null;
   private activeConfig: PlatformBridgeConfig = PLATFORM_BRIDGE_CONFIGS.maths;
+  private readonly schoolDiscovery: SchoolDiscoveryService;
+  readonly bookworkHistory = new Map<string, string>();
 
-  async launch(headless = true): Promise<void> {
-    const executablePath = resolveBrowserExecutable();
-    this.browser = await chromium.launch({
-      headless,
-      ...(executablePath ? { executablePath } : { channel: "msedge" })
-    });
-    this.context = await this.browser.newContext();
+  constructor(schoolDiscovery?: SchoolDiscoveryService) {
+    this.schoolDiscovery = schoolDiscovery ?? new SchoolDiscoveryService();
+  }
+
+  async launch(headlessOrOptions: boolean | BridgeLaunchOptions = true): Promise<void> {
+    const opts: BridgeLaunchOptions =
+      typeof headlessOrOptions === "boolean"
+        ? { headless: headlessOrOptions }
+        : headlessOrOptions;
+    const headless = opts.headless ?? true;
+    const useWarmPool = opts.useWarmPool ?? true;
+    const fastMode = opts.fastMode ?? true;
+
+    if (useWarmPool) {
+      this.browser = await acquireWarmBrowser(headless);
+      this.ownsBrowser = false;
+    } else {
+      const executablePath = resolveBrowserExecutable();
+      this.browser = await chromium.launch({
+        headless,
+        ...(executablePath ? { executablePath } : { channel: "msedge" })
+      });
+      this.ownsBrowser = true;
+    }
+
+    const parsedState = opts.storageStateJson
+      ? (JSON.parse(opts.storageStateJson) as Parameters<Browser["newContext"]>[0] extends infer O
+          ? O extends { storageState?: infer S }
+            ? S
+            : never
+          : never)
+      : undefined;
+
+    this.context = await this.browser.newContext(parsedState ? { storageState: parsedState } : {});
+    if (fastMode) {
+      await this.context.route("**/*", (route) => {
+        const type = route.request().resourceType();
+        if (type === "image" || type === "media" || type === "font") {
+          return route.abort();
+        }
+        return route.continue();
+      });
+    }
     this.page = await this.context.newPage();
+  }
+
+  async exportStorageState(): Promise<string | null> {
+    if (!this.context) return null;
+    const state = await this.context.storageState();
+    return JSON.stringify(state);
   }
 
   async close(): Promise<void> {
     await this.context?.close().catch(() => undefined);
-    await this.browser?.close().catch(() => undefined);
+    if (this.ownsBrowser) {
+      await this.browser?.close().catch(() => undefined);
+    }
     this.page = null;
     this.context = null;
     this.browser = null;
+    this.ownsBrowser = false;
   }
 
   private requirePage(): Page {
@@ -72,6 +157,48 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
   async navigate(url: string): Promise<void> {
     const page = this.requirePage();
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  }
+
+  /**
+   * Checks whether the current page/session is already authenticated on the platform.
+   */
+  async isLoggedIn(platform: PlatformId): Promise<boolean> {
+    const page = this.requirePage();
+    const cfg = PLATFORM_BRIDGE_CONFIGS[platform];
+    this.activeConfig = cfg;
+    if (cfg.loggedInSelector) {
+      const marker = page.locator(cfg.loggedInSelector).first();
+      if ((await marker.count()) > 0 && (await marker.isVisible().catch(() => false))) {
+        return true;
+      }
+    }
+    const hasPassField = (await page.locator(cfg.normalPassSelector).count().catch(() => 0)) > 0;
+    const url = page.url().toLowerCase();
+    return !hasPassField && !url.includes("login") && !url.includes("signin");
+  }
+
+  /**
+   * Finds the first incomplete homework task URL from the student's dashboard/homework list.
+   */
+  async discoverActiveHomeworkUrl(platform: PlatformId): Promise<string | null> {
+    const page = this.requirePage();
+    const cfg = PLATFORM_BRIDGE_CONFIGS[platform];
+    this.activeConfig = cfg;
+    if (cfg.homeworkListUrl && !page.url().startsWith(cfg.homeworkListUrl)) {
+      await page.goto(cfg.homeworkListUrl, { waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => undefined);
+    }
+    if (!cfg.homeworkTaskLinkSelector) return page.url();
+    const taskLink = page.locator(cfg.homeworkTaskLinkSelector).first();
+    if ((await taskLink.count()) === 0) return null;
+    const href = await taskLink.getAttribute("href").catch(() => null);
+    if (href) {
+      return new URL(href, page.url()).toString();
+    }
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 5_000 }).catch(() => undefined),
+      taskLink.click()
+    ]);
+    return page.url();
   }
 
   /**
@@ -121,13 +248,40 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
     const cfg = PLATFORM_BRIDGE_CONFIGS[creds.platform];
     this.activeConfig = cfg;
 
-    const targetUrl = creds.loginUrlOverride ?? cfg.loginUrl;
-    await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    let resolvedSchoolName = creds.schoolName;
+    let resolvedLoginUrl = creds.loginUrlOverride ?? cfg.loginUrl;
 
-    if (cfg.requiresSchool && creds.schoolName && cfg.schoolInputSelector) {
+    if (cfg.requiresSchool && creds.schoolName && !creds.loginUrlOverride) {
+      const match = await this.schoolDiscovery.resolveBestMatch(creds.schoolName, creds.platform);
+      if (match) {
+        resolvedSchoolName = match.name;
+        if (match.platformLoginUrl) resolvedLoginUrl = match.platformLoginUrl;
+      }
+    }
+
+    await page.goto(resolvedLoginUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+
+    // Fast path: if restored storageState is already authenticated, skip login form completely
+    if (await this.isLoggedIn(creds.platform)) {
+      return {
+        ok: true,
+        usedCachedSession: true,
+        resolvedSchoolName,
+        resolvedLoginUrl
+      };
+    }
+
+    if (cfg.requiresSchool && resolvedSchoolName && cfg.schoolInputSelector) {
       const schoolInput = page.locator(cfg.schoolInputSelector).first();
       if ((await schoolInput.count()) > 0) {
-        await schoolInput.fill(creds.schoolName);
+        await schoolInput.fill(resolvedSchoolName);
+        if (cfg.schoolDropdownOptionSelector) {
+          const option = page.locator(cfg.schoolDropdownOptionSelector).first();
+          await option.waitFor({ state: "visible", timeout: 1_500 }).catch(() => undefined);
+          if ((await option.count()) > 0 && (await option.isVisible().catch(() => false))) {
+            await option.click().catch(() => undefined);
+          }
+        }
         if (cfg.schoolConfirmSelector) {
           const confirmBtn = page.locator(cfg.schoolConfirmSelector).first();
           if ((await confirmBtn.count()) > 0) {
@@ -140,7 +294,12 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
       }
     }
 
-    if (creds.loginType === "google") {
+    const effectiveLoginType =
+      creds.loginType === "normal"
+        ? inferLoginTypeFromEmail(creds.emailOrUsername, "normal")
+        : creds.loginType;
+
+    if (effectiveLoginType === "google") {
       const gBtn = page.locator(cfg.googleButtonSelector).first();
       if ((await gBtn.count()) > 0) {
         await Promise.all([
@@ -156,7 +315,7 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
         creds.emailOrUsername,
         creds.password
       );
-    } else if (creds.loginType === "microsoft") {
+    } else if (effectiveLoginType === "microsoft") {
       const mBtn = page.locator(cfg.microsoftButtonSelector).first();
       if ((await mBtn.count()) > 0) {
         await Promise.all([
@@ -190,11 +349,18 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
       return {
         ok: false,
         needsHumanAction: true,
-        reason: "2FA or human verification required on login. Please approve or use Bookmarklet Login."
+        reason: "2FA or human verification required on login. Please approve or use Bookmarklet Login.",
+        resolvedSchoolName,
+        resolvedLoginUrl
       };
     }
 
-    return { ok: true };
+    return {
+      ok: true,
+      usedCachedSession: false,
+      resolvedSchoolName,
+      resolvedLoginUrl
+    };
   }
 
   private async findFirstVisible(selectors: string[]) {
@@ -240,41 +406,79 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
   async extractQuestions(): Promise<UrlHomeworkQuestion[]> {
     const page = this.requirePage();
     const selector = this.activeConfig.questionContainerSelector;
+    const bookworkSelector = this.activeConfig.bookworkCodeSelector;
 
-    return page.evaluate((sel) => {
-      const nodes = Array.from(document.querySelectorAll(sel));
-      return nodes
-        .map((el, idx) => {
-          const id = el.getAttribute("data-question-id") || el.id || `q-${idx + 1}`;
-          const promptEl = el.querySelector("[data-prompt], .prompt, p, label, h2, h3");
-          const prompt = (promptEl?.textContent || el.textContent || "").trim();
-          const optionNodes = Array.from(
-            el.querySelectorAll('input[type="radio"] + label, [role="radio"], .option')
-          );
-          const options = optionNodes
-            .map((o) => (o.textContent || "").trim())
-            .filter((t) => t.length > 0);
-          return { id, prompt, ...(options.length > 0 ? { options } : {}) };
-        })
-        .filter((q) => q.prompt.length > 0);
-    }, selector);
+    const extracted = await page.evaluate(
+      ({ sel, bwSel }) => {
+        const bwCode = bwSel ? document.querySelector(bwSel)?.textContent?.trim() : undefined;
+        const nodes = Array.from(document.querySelectorAll(sel));
+        return nodes
+          .map((el, idx) => {
+            const id = el.getAttribute("data-question-id") || el.id || `q-${idx + 1}`;
+            const promptEl = el.querySelector("[data-prompt], .prompt, p, label, h2, h3");
+            const prompt = (promptEl?.textContent || el.textContent || "").trim();
+            const optionNodes = Array.from(
+              el.querySelectorAll('input[type="radio"] + label, [role="radio"], .option, [data-testid="choice-button"]')
+            );
+            const options = optionNodes
+              .map((o) => (o.textContent || "").trim())
+              .filter((t) => t.length > 0);
+            return {
+              id,
+              prompt,
+              ...(options.length > 0 ? { options } : {}),
+              ...(bwCode ? { bookworkCode: bwCode } : {})
+            };
+          })
+          .filter((q) => q.prompt.length > 0);
+      },
+      { sel: selector, bwSel: bookworkSelector }
+    );
+
+    for (const q of extracted) {
+      if (q.bookworkCode) {
+        this.bookworkHistory.set(q.bookworkCode, q.id);
+      }
+    }
+    return extracted;
   }
 
   async submitAnswer(
     questionId: string,
     answer: string,
     options?: { humanTyping?: boolean; sleep?: (ms: number) => Promise<void> }
-  ): Promise<void> {
+  ): Promise<SubmissionVerificationResult> {
     const page = this.requirePage();
     const container = page.locator(`[data-question-id="${questionId}"], #${questionId}`).first();
-    const scope = (await container.count()) > 0 ? container : page.locator("body");
+    const hasContainer = (await container.count()) > 0;
+    const scope = hasContainer ? container : page.locator("body");
 
-    const input = scope.locator(this.activeConfig.answerInputSelector).first();
-    if ((await input.count()) > 0) {
-      if (options?.humanTyping) {
-        await typeLikeHuman(input, answer, options.sleep);
-      } else {
-        await input.fill(answer);
+    let interacted = false;
+    // Try MCQ option button match first when platform exposes clickable choices
+    if (this.activeConfig.optionButtonSelector) {
+      const choiceBtns = scope.locator(this.activeConfig.optionButtonSelector);
+      const count = await choiceBtns.count().catch(() => 0);
+      const normalizedAnswer = answer.trim().toLowerCase();
+      for (let i = 0; i < count; i++) {
+        const btn = choiceBtns.nth(i);
+        const text = (await btn.innerText().catch(() => "")).trim().toLowerCase();
+        if (text && (text === normalizedAnswer || text.includes(normalizedAnswer))) {
+          await btn.click();
+          interacted = true;
+          break;
+        }
+      }
+    }
+
+    if (!interacted) {
+      const input = scope.locator(this.activeConfig.answerInputSelector).first();
+      if ((await input.count()) > 0) {
+        if (options?.humanTyping) {
+          await typeLikeHuman(input, answer, options.sleep);
+        } else {
+          await input.fill(answer);
+        }
+        interacted = true;
       }
     }
 
@@ -285,6 +489,40 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
         await page.waitForLoadState("domcontentloaded").catch(() => undefined);
       }
     }
+
+    // Closed-loop verification bound to questionId / native feedback
+    let verifiedCorrect: boolean | undefined;
+    let feedbackText: string | undefined;
+
+    if (this.activeConfig.feedbackCorrectSelector) {
+      const okLoc = scope.locator(this.activeConfig.feedbackCorrectSelector).first();
+      if ((await okLoc.count().catch(() => 0)) > 0 && (await okLoc.isVisible().catch(() => false))) {
+        verifiedCorrect = true;
+        feedbackText = (await okLoc.innerText().catch(() => "")).trim();
+      }
+    }
+    if (verifiedCorrect === undefined && this.activeConfig.feedbackIncorrectSelector) {
+      const badLoc = scope.locator(this.activeConfig.feedbackIncorrectSelector).first();
+      if ((await badLoc.count().catch(() => 0)) > 0 && (await badLoc.isVisible().catch(() => false))) {
+        verifiedCorrect = false;
+        feedbackText = (await badLoc.innerText().catch(() => "")).trim();
+      }
+    }
+
+    if (verifiedCorrect === undefined && hasContainer) {
+      const stillVisible = await container.isVisible().catch(() => false);
+      if (!stillVisible) {
+        verifiedCorrect = true;
+        feedbackText = "Question advanced after submission";
+      }
+    }
+
+    return {
+      questionId,
+      submitted: interacted,
+      verifiedCorrect,
+      feedbackText
+    };
   }
 }
 

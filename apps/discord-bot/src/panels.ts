@@ -571,3 +571,44 @@ export function buildFlashcardPanel(
 
   return { embeds: [embed], components: [row1, row2] };
 }
+
+/**
+ * Builds the AI Revision session launcher embed sent via `!revision #channel`.
+ */
+export function buildRevisionPanel(opts: PanelBrandOptions & { publicBaseUrl?: string } = {}) {
+  const brand = opts.brandName ?? "OpenStudy";
+  const websiteUrl = `${(opts.publicBaseUrl ?? "http://localhost:3000").replace(/\/$/, "")}/#revision`;
+
+  const embed = new EmbedBuilder()
+    .setTitle(`${brand} AI Revision`)
+    .setColor(0x5865f2)
+    .setDescription(
+      [
+        "Master any topic with your intelligent 24/7 personal study partner.",
+        "High-quality personalized explanations, active recall drills, and step-by-step problem walkthroughs."
+      ].join("\n")
+    )
+    .addFields({
+      name: "__Core Capabilities__",
+      value: [
+        "• **Active Recall & Quizzing:** Interactive questions that test and cement your understanding",
+        "• **Step-by-Step Problem Solving:** Deep mathematical & scientific walkthroughs with clear logic",
+        "• **Curriculum-Aligned:** Supports GCSE, A-Level, KS3, and international syllabuses",
+        "• **Private Study Channel:** A private channel just for you and the tutor — ask follow-up questions at your own pace"
+      ].join("\n")
+    })
+    .setFooter({ text: `Exclusive to ${brand} Premium, Lifetime, and Staff members.` });
+
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId("revision:start")
+      .setLabel("Start Revision Session")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setLabel("Open on Website")
+      .setStyle(ButtonStyle.Link)
+      .setURL(websiteUrl)
+  );
+
+  return { embeds: [embed], components: [row] };
+}

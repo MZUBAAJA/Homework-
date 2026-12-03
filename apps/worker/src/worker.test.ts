@@ -61,7 +61,12 @@ describe("URL Homework Worker", () => {
       }
     );
 
-    expect(result).toEqual({ solvedCount: 2, correctedCount: 1 });
+    expect(result).toEqual({
+      solvedCount: 2,
+      correctedCount: 1,
+      verifiedCount: 0,
+      failedQuestionIds: []
+    });
     expect(stages).toEqual(["navigating", "mistake_planted", "answering", "correcting", "completed"]);
     expect(submissions[submissions.length - 1]).toEqual({ id: "q1", answer: "x = 5" });
   });

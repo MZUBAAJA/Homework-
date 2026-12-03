@@ -13,13 +13,16 @@ import {
   PLATFORM_BRIDGE_CONFIGS,
   PlaywrightPlatformBridge,
   runUrlHomeworkJob,
+  SchoolDiscoveryService,
   WeeklyScheduleManager
 } from "@openstudy/worker";
 import { EncryptedAccountStore } from "./accountStore.js";
 import { FreeTrialManager } from "./antiAlt.js";
 import { BillingManager, loadBillingConfigFromEnv } from "./billing.js";
 import { BookmarkletStore } from "./bookmarklet.js";
+import { DurableJobStore } from "./jobQueue.js";
 import { SessionSigner } from "./security.js";
+import { EncryptedSessionCache } from "./sessionCache.js";
 import { CredentialVault } from "./vault.js";
 
 export interface WebHomeworkJob {
@@ -50,6 +53,9 @@ export interface AppRuntime {
   bookmarklets: BookmarkletStore;
   accountStore: EncryptedAccountStore;
   scheduleManager: WeeklyScheduleManager;
+  schoolDiscovery: SchoolDiscoveryService;
+  sessionCache: EncryptedSessionCache;
+  jobQueue: DurableJobStore;
   browserSemaphore: BrowserSemaphore;
   executeWebJob: (job: WebHomeworkJob) => Promise<void>;
   startSchedulerLoop: () => NodeJS.Timeout;
@@ -101,7 +107,39 @@ export function createAppRuntime(overrides?: {
   const perfStore = new PerformanceStore();
   const flashcardManager = new FlashcardManager(perfStore, fleetClient);
   const revisionTeacher = new RevisionTeacher(fleetClient, perfStore);
-  const paperGenerator = new QuestionPaperGenerator(fleetClient, perfStore);
+
+  const webSearch = async (query: string) => {
+    try {
+      const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        AbstractText?: string;
+        AbstractURL?: string;
+        Heading?: string;
+        RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+      };
+      const hits: Array<{ title: string; url: string; snippet: string }> = [];
+      if (data.AbstractURL && data.AbstractText) {
+        hits.push({
+          title: data.Heading || query,
+          url: data.AbstractURL,
+          snippet: data.AbstractText
+        });
+      }
+      for (const topic of data.RelatedTopics ?? []) {
+        if (topic.FirstURL && topic.Text) {
+          hits.push({ title: topic.Text.slice(0, 80), url: topic.FirstURL, snippet: topic.Text });
+        }
+        if (hits.length >= 5) break;
+      }
+      return hits;
+    } catch {
+      return [];
+    }
+  };
+
+  const paperGenerator = new QuestionPaperGenerator(fleetClient, perfStore, webSearch);
   const trialManager = new FreeTrialManager();
   const billingCfg = loadBillingConfigFromEnv();
   billingCfg.mode = appConfig.premiumMode;
@@ -109,31 +147,88 @@ export function createAppRuntime(overrides?: {
   const bookmarklets = new BookmarkletStore(vault);
   const accountStore = new EncryptedAccountStore(vault);
   const scheduleManager = new WeeklyScheduleManager();
+  const schoolDiscovery = new SchoolDiscoveryService({
+    webSearch: async (q) => (await webSearch(q)).map((h) => `${h.url} ${h.snippet}`)
+  });
+  const sessionCache = new EncryptedSessionCache(vault);
+  const jobQueue = new DurableJobStore();
 
   const maxBrowsers = Math.max(1, Number(process.env.MAX_CONCURRENT_BROWSERS ?? 2));
   const browserSemaphore = new BrowserSemaphore(maxBrowsers);
 
   const executeWebJob = async (job: WebHomeworkJob) =>
     browserSemaphore.run(async () => {
-      const bridge = new PlaywrightPlatformBridge();
+      const workerId = `api-worker-${process.pid}`;
+      const bridge = new PlaywrightPlatformBridge(schoolDiscovery);
       const resolvedPlatform = (
         job.platform === "auto" ? detectPlatformFromUrl(job.homeworkUrl) ?? "maths" : job.platform
       ) as PlatformId;
+      const savedState = sessionCache.loadSession(job.userId, resolvedPlatform);
+
       try {
-        await bridge.launch(process.env.HEADLESS !== "false");
-        await bridge.navigate(job.homeworkUrl);
+        await bridge.launch({
+          headless: process.env.HEADLESS !== "false",
+          storageStateJson: savedState ?? undefined,
+          fastMode: true,
+          useWarmPool: true
+        });
+
+        let targetUrl = job.homeworkUrl;
+        const savedMeta = accountStore
+          .listForUser(job.userId)
+          .find((a) => a.platform === resolvedPlatform);
+        const account = savedMeta ? accountStore.decryptForWorker(job.userId, savedMeta.id) : null;
+
+        // Authenticate via cached session or saved credentials before navigating
+        if (account && account.emailOrUsername && account.password) {
+          const loginRes = await bridge.loginWithCredentials({
+            platform: resolvedPlatform,
+            schoolName: account.schoolName,
+            emailOrUsername: account.emailOrUsername,
+            password: account.password,
+            loginType: account.loginType
+          });
+          if (!loginRes.ok) {
+            throw new Error(loginRes.reason ?? "Login failed");
+          }
+          const freshState = await bridge.exportStorageState();
+          if (freshState) sessionCache.saveSession(job.userId, resolvedPlatform, freshState);
+        }
+
+        // If user didn't supply a direct task URL, discover active homework from platform dashboard
+        if (!targetUrl || targetUrl === PLATFORM_BRIDGE_CONFIGS[resolvedPlatform].loginUrl) {
+          const discovered = await bridge.discoverActiveHomeworkUrl(resolvedPlatform);
+          if (discovered) targetUrl = discovered;
+        }
+
+        await bridge.navigate(targetUrl);
         const questions = await bridge.extractQuestions();
-        await runUrlHomeworkJob(
+        const existingRecord = jobQueue.getJob(job.jobId);
+
+        const result = await runUrlHomeworkJob(
           {
             jobId: job.jobId,
-            homeworkUrl: job.homeworkUrl,
+            homeworkUrl: targetUrl,
             platform: resolvedPlatform,
             pacingMode: job.pacingMode,
             targetDurationMinutes: job.targetDurationMinutes,
-            questions
+            questions,
+            startFromQuestionIndex: existingRecord?.completedQuestionIndex ?? 0
           },
-          { solver, browser: bridge }
+          {
+            solver,
+            browser: bridge,
+            onCheckpoint: async (completedIdx, _qId) => {
+              jobQueue.checkpoint(job.jobId, workerId, completedIdx, completedIdx);
+              await persistAll().catch(() => undefined);
+            }
+          }
         );
+
+        const freshState = await bridge.exportStorageState();
+        if (freshState) sessionCache.saveSession(job.userId, resolvedPlatform, freshState);
+
+        const allVerified = result.failedQuestionIds.length === 0;
         perfStore.recordAttempt({
           id: job.jobId,
           userId: job.userId,
@@ -141,10 +236,23 @@ export function createAppRuntime(overrides?: {
           subject: resolvedPlatform,
           topic: `${resolvedPlatform} homework`,
           questionPrompt: questions[0]?.prompt ?? "Completed session",
-          correctOnFirstTry: true,
-          neededCorrection: job.pacingMode === "interval",
+          correctOnFirstTry: allVerified,
+          neededCorrection: job.pacingMode === "interval" || !allVerified,
           timestamp: Date.now()
         });
+
+        if (questions.length > 0) {
+          await flashcardManager.generateFromHomework(
+            job.userId,
+            questions.slice(0, 6).map((q) => ({
+              subject: resolvedPlatform,
+              topic: `${resolvedPlatform} homework`,
+              questionPrompt: q.prompt
+            })),
+            Math.min(questions.length, 6),
+            job.jobId
+          );
+        }
       } finally {
         await bridge.close();
       }
@@ -209,6 +317,15 @@ export function createAppRuntime(overrides?: {
     const savedSchedules = await db.getState<ReturnType<WeeklyScheduleManager["exportState"]>>("schedules");
     if (savedSchedules) scheduleManager.loadState(savedSchedules);
 
+    const savedSessions = await db.getState<ReturnType<EncryptedSessionCache["exportState"]>>("sessionCache");
+    if (savedSessions) sessionCache.loadState(savedSessions);
+
+    const savedJobs = await db.getState<ReturnType<DurableJobStore["exportState"]>>("jobQueue");
+    if (savedJobs) jobQueue.loadState(savedJobs);
+
+    const savedPerf = await db.getState<ReturnType<PerformanceStore["exportState"]>>("perfStore");
+    if (savedPerf) perfStore.loadState(savedPerf);
+
     if (needsMigration) await persistAll();
   };
 
@@ -219,6 +336,9 @@ export function createAppRuntime(overrides?: {
     await db.setState("billingEnc", vault.encrypt(JSON.stringify(billing.exportState()), "runtime|billing"));
     await db.setState("flashcards", flashcardManager.exportState());
     await db.setState("schedules", scheduleManager.exportState());
+    await db.setState("sessionCache", sessionCache.exportState());
+    await db.setState("jobQueue", jobQueue.exportState());
+    await db.setState("perfStore", perfStore.exportState());
   };
 
   return {
@@ -238,6 +358,9 @@ export function createAppRuntime(overrides?: {
     bookmarklets,
     accountStore,
     scheduleManager,
+    schoolDiscovery,
+    sessionCache,
+    jobQueue,
     browserSemaphore,
     executeWebJob,
     startSchedulerLoop,

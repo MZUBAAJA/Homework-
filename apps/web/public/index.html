@@ -145,25 +145,41 @@
       </section>
 
       <section id="tab-revision" class="panel hidden">
-        <h2>Easy Revision Notes (ELI5 + Real-Life Examples)</h2>
+        <h2>AI Revision Session</h2>
         <form id="revision-form">
           <label for="rev-topic">Topic or Chapter (blank = scan past homework)</label>
           <input id="rev-topic" name="chosenTopic" type="text" placeholder="Photosynthesis" />
+
+          <label for="rev-grade">Level / Exam Board (optional)</label>
+          <input id="rev-grade" name="gradeOrClass" type="text" placeholder="GCSE AQA / Year 10" />
 
           <label for="rev-link">Optional Study Link</label>
           <input id="rev-link" name="referenceUrl" type="url" placeholder="https://..." />
 
           <div class="row">
-            <button type="submit" class="primary">Get Revision Notes</button>
+            <button type="submit" class="primary">Start Revision Session</button>
           </div>
         </form>
         <div id="revision-output" class="output hidden"></div>
+        <form id="rev-chat-form" class="hidden" style="margin-top:12px;">
+          <label for="rev-followup">Ask a follow-up question in this session</label>
+          <input id="rev-followup" name="question" type="text" placeholder="Explain step 2 or quiz me again..." required />
+          <div class="row">
+            <button type="submit" class="primary">Ask Tutor</button>
+          </div>
+        </form>
       </section>
 
       <section id="tab-flashcards" class="panel hidden">
         <h2>Flashcards (Spaced Repetition)</h2>
         <form id="fc-gen-form">
-          <label for="fc-topic">Topic (blank = from past homework)</label>
+          <label for="fc-mode">Flashcard Source</label>
+          <select id="fc-mode" name="mode">
+            <option value="past_revision">From Past Revisions &amp; Weak Topics</option>
+            <option value="homework">From Recent Homework</option>
+            <option value="new_topic">New Topic (Secured)</option>
+          </select>
+          <label for="fc-topic">Topic (for New Topic mode)</label>
           <input id="fc-topic" name="topic" type="text" placeholder="Osmosis" />
           <div class="row">
             <button type="submit" class="primary">Generate Cards</button>

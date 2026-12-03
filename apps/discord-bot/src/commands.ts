@@ -12,6 +12,7 @@ import {
   buildLeaveReviewPanel,
   buildPremiumPanel,
   buildQueuePanel,
+  buildRevisionPanel,
   buildWelcomePanel,
   type PanelBrandOptions
 } from "./panels.js";
@@ -51,6 +52,7 @@ export async function handlePrefixCommand(
     "review",
     "faq",
     "queue",
+    "revision",
     "premium",
     "ticket",
     "history",
@@ -188,6 +190,14 @@ export async function handlePrefixCommand(
     store.update(message.guild.id, { queueChannelId: targetChannel.id });
     await targetChannel.send(buildQueuePanel(brandOpts));
     await message.reply(`Queue panel sent to <#${targetChannel.id}>.`);
+    return true;
+  }
+
+  if (cmd === "revision") {
+    await targetChannel.send(
+      buildRevisionPanel({ ...brandOpts, publicBaseUrl: extra?.publicBaseUrl })
+    );
+    await message.reply(`AI Revision panel sent to <#${targetChannel.id}>.`);
     return true;
   }
 

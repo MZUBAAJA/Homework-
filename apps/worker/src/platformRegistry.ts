@@ -3,17 +3,25 @@ import type { PlatformId } from "@openstudy/core";
 export interface PlatformBridgeConfig {
   id: PlatformId;
   loginUrl: string;
+  homeworkListUrl?: string;
   requiresSchool: boolean;
   schoolInputSelector?: string;
+  schoolDropdownOptionSelector?: string;
   schoolConfirmSelector?: string;
   googleButtonSelector: string;
   microsoftButtonSelector: string;
   normalUserSelector: string;
   normalPassSelector: string;
   normalSubmitSelector: string;
+  loggedInSelector?: string;
+  homeworkTaskLinkSelector?: string;
   questionContainerSelector: string;
   answerInputSelector: string;
+  optionButtonSelector?: string;
   submitAnswerSelector?: string;
+  feedbackCorrectSelector?: string;
+  feedbackIncorrectSelector?: string;
+  bookworkCodeSelector?: string;
 }
 
 const DEFAULT_GOOGLE_BTN =
@@ -25,47 +33,88 @@ export const PLATFORM_BRIDGE_CONFIGS: Record<PlatformId, PlatformBridgeConfig> =
   maths: {
     id: "maths",
     loginUrl: "https://www.sparxmaths.uk/student/",
+    homeworkListUrl: "https://www.sparxmaths.uk/student/",
     requiresSchool: true,
-    schoolInputSelector: 'input[placeholder*="school" i], input[name*="school" i]',
-    schoolConfirmSelector: 'button[type="submit"], button:has-text("Continue")',
+    schoolInputSelector: 'input[placeholder*="school" i], input[name*="school" i], input[aria-label*="school" i]',
+    schoolDropdownOptionSelector: '[role="option"], [role="listbox"] li, .school-option, button[data-school-id]',
+    schoolConfirmSelector: 'button[type="submit"], button:has-text("Continue"), button:has-text("Select")',
     googleButtonSelector: DEFAULT_GOOGLE_BTN,
     microsoftButtonSelector: DEFAULT_MICROSOFT_BTN,
     normalUserSelector: 'input[name="username"], input[type="email"], input[type="text"]',
     normalPassSelector: 'input[type="password"]',
     normalSubmitSelector: 'button[type="submit"]',
-    questionContainerSelector: '[data-question], .question-content, form',
-    answerInputSelector: 'textarea, input[type="text"], [contenteditable="true"]',
-    submitAnswerSelector: 'button[type="submit"], button:has-text("Submit"), button:has-text("Check")'
+    loggedInSelector: '[data-testid="homework-list"], .homework-package, a[href*="/package/"], button:has-text("Compulsory")',
+    homeworkTaskLinkSelector: 'a[href*="/package/"]:not(:has-text("Completed")), [data-testid="task-item"]:not(.completed), .task-item:not(.completed)',
+    questionContainerSelector: '[data-question], [data-testid="question-container"], .question-content, form',
+    answerInputSelector: 'input[data-testid="answer-input"], textarea, input[type="text"], [contenteditable="true"]',
+    optionButtonSelector: '[data-testid="choice-button"], [role="radio"], .option-button',
+    submitAnswerSelector: 'button[data-testid="submit-answer"], button[type="submit"], button:has-text("Submit"), button:has-text("Check")',
+    feedbackCorrectSelector: '[data-testid="correct-banner"], .correct-feedback, :text("Correct!")',
+    feedbackIncorrectSelector: '[data-testid="incorrect-banner"], .incorrect-feedback, :text("Try again"), :text("Incorrect")',
+    bookworkCodeSelector: '[data-testid="bookwork-code"], .bookwork-code'
   },
   reader: {
     id: "reader",
     loginUrl: "https://www.sparxreader.com/student/",
+    homeworkListUrl: "https://www.sparxreader.com/student/",
     requiresSchool: true,
     schoolInputSelector: 'input[placeholder*="school" i], input[name*="school" i]',
+    schoolDropdownOptionSelector: '[role="option"], [role="listbox"] li, .school-option',
     schoolConfirmSelector: 'button[type="submit"], button:has-text("Continue")',
     googleButtonSelector: DEFAULT_GOOGLE_BTN,
     microsoftButtonSelector: DEFAULT_MICROSOFT_BTN,
     normalUserSelector: 'input[name="username"], input[type="email"], input[type="text"]',
     normalPassSelector: 'input[type="password"]',
     normalSubmitSelector: 'button[type="submit"]',
+    loggedInSelector: '[data-testid="reading-list"], .book-card, a[href*="/read/"]',
+    homeworkTaskLinkSelector: 'a[href*="/read/"], .book-card button',
     questionContainerSelector: '[data-question], .question-content, form',
     answerInputSelector: 'textarea, input[type="text"], [contenteditable="true"]',
-    submitAnswerSelector: 'button[type="submit"], button:has-text("Submit")'
+    optionButtonSelector: '[role="radio"], .option-button',
+    submitAnswerSelector: 'button[type="submit"], button:has-text("Submit")',
+    feedbackCorrectSelector: '.correct-feedback, :text("Correct")',
+    feedbackIncorrectSelector: '.incorrect-feedback, :text("Try again")'
   },
   science: {
     id: "science",
     loginUrl: "https://www.sparxscience.com/student/",
+    homeworkListUrl: "https://www.sparxscience.com/student/",
     requiresSchool: true,
     schoolInputSelector: 'input[placeholder*="school" i], input[name*="school" i]',
+    schoolDropdownOptionSelector: '[role="option"], [role="listbox"] li, .school-option',
     schoolConfirmSelector: 'button[type="submit"], button:has-text("Continue")',
     googleButtonSelector: DEFAULT_GOOGLE_BTN,
     microsoftButtonSelector: DEFAULT_MICROSOFT_BTN,
     normalUserSelector: 'input[name="username"], input[type="email"], input[type="text"]',
     normalPassSelector: 'input[type="password"]',
     normalSubmitSelector: 'button[type="submit"]',
+    loggedInSelector: '[data-testid="homework-list"], .homework-package, a[href*="/task/"]',
+    homeworkTaskLinkSelector: 'a[href*="/task/"], .task-item:not(.completed)',
     questionContainerSelector: '[data-question], .question-content, form',
     answerInputSelector: 'textarea, input[type="text"], [contenteditable="true"]',
-    submitAnswerSelector: 'button[type="submit"], button:has-text("Submit")'
+    optionButtonSelector: '[role="radio"], .option-button',
+    submitAnswerSelector: 'button[type="submit"], button:has-text("Submit")',
+    feedbackCorrectSelector: '.correct-feedback, :text("Correct")',
+    feedbackIncorrectSelector: '.incorrect-feedback, :text("Try again")'
+  },
+  seneca: {
+    id: "seneca",
+    loginUrl: "https://app.senecalearning.com/login",
+    homeworkListUrl: "https://app.senecalearning.com/dashboard/assignments",
+    requiresSchool: false,
+    googleButtonSelector: DEFAULT_GOOGLE_BTN,
+    microsoftButtonSelector: DEFAULT_MICROSOFT_BTN,
+    normalUserSelector: 'input[name="email"], input[type="email"], input[name="username"]',
+    normalPassSelector: 'input[type="password"]',
+    normalSubmitSelector: 'button[type="submit"], button:has-text("Log in")',
+    loggedInSelector: '[data-testid="assignments-list"], a[href*="/assignment/"], a[href*="/classroom/"], button:has-text("Start learning")',
+    homeworkTaskLinkSelector: 'a[href*="/assignment/"]:not(:has-text("Completed")), button:has-text("Start"):visible',
+    questionContainerSelector: '[data-testid="question-container"], [data-question], .QuizQuestion, form',
+    answerInputSelector: 'input[data-testid="answer-input"], input[type="text"], textarea, [contenteditable="true"]',
+    optionButtonSelector: '[data-testid="choice-button"], [role="radio"], .seneca-choice, button[data-option]',
+    submitAnswerSelector: 'button[data-testid="check-answer"], button:has-text("Check"), button:has-text("Continue"), button[type="submit"]',
+    feedbackCorrectSelector: '[data-testid="correct-feedback"], .is-correct, :text("Correct")',
+    feedbackIncorrectSelector: '[data-testid="incorrect-feedback"], .is-incorrect, :text("Incorrect")'
   },
   languagenut: {
     id: "languagenut",

@@ -47,4 +47,13 @@ export class PerformanceStore {
       .sort((a, b) => b.priorityScore - a.priorityScore)
       .slice(0, limit);
   }
+
+  exportState(): HomeworkAttemptRecord[] {
+    return [...this.records];
+  }
+
+  loadState(items: HomeworkAttemptRecord[]): void {
+    this.records.length = 0;
+    this.records.push(...items);
+  }
 }
