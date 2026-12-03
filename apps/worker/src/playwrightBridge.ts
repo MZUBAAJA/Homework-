@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import type { LoginType, PlatformId } from "@openstudy/core";
+import type { DiscoveredHomeworkItem, LoginType, PlatformId } from "@openstudy/core";
 import type { BrowserPagePort, SubmissionVerificationResult, UrlHomeworkQuestion } from "./index.js";
 import { PLATFORM_BRIDGE_CONFIGS, type PlatformBridgeConfig } from "./platformRegistry.js";
 import { inferLoginTypeFromEmail, SchoolDiscoveryService } from "./schoolDiscovery.js";
@@ -222,6 +222,99 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
       taskLink.click()
     ]);
     return page.url();
+  }
+
+  /**
+   * Scrapes the student's "My Homework" / assignments list from the platform portal
+   * so pending, late, and in-progress items can be shown in the web dashboard & Discord.
+   */
+  async discoverHomeworkList(platform: PlatformId, listUrlOverride?: string): Promise<DiscoveredHomeworkItem[]> {
+    const page = this.requirePage();
+    const cfg = PLATFORM_BRIDGE_CONFIGS[platform];
+    this.activeConfig = cfg;
+
+    const targetListUrl = listUrlOverride ?? cfg.homeworkListUrl;
+    if (targetListUrl && !page.url().startsWith(targetListUrl)) {
+      await page.goto(targetListUrl, { waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => undefined);
+    }
+
+    const baseUrl = page.url();
+    const selector =
+      cfg.homeworkTaskLinkSelector ??
+      'a[href*="/package/"], a[href*="/assignment/"], [data-testid="homework-item"], .homework-package, .task-item';
+
+    const loc = page.locator(selector);
+    const count = Math.min(await loc.count().catch(() => 0), 30);
+    const rawEntries: Array<{ idAttr: string | null; rawHref: string; rawText: string; titleText: string }> = [];
+
+    for (let i = 0; i < count; i++) {
+      const entry = await loc
+        .nth(i)
+        .evaluate((el) => {
+          const anchor = el.tagName === "A" ? (el as HTMLAnchorElement) : el.querySelector("a[href]");
+          const titleEl = el.querySelector("[data-title], .homework-title, h2, h3, strong");
+          return {
+            idAttr: el.getAttribute("data-homework-id") || el.id || null,
+            rawHref: anchor?.getAttribute("href") || el.getAttribute("data-href") || "",
+            rawText: (el.textContent || "").replace(/\s+/g, " ").trim(),
+            titleText: (titleEl?.textContent || "").replace(/\s+/g, " ").trim()
+          };
+        })
+        .catch(() => null);
+      if (entry) rawEntries.push(entry);
+    }
+
+    const seen = new Set<string>();
+    const items: DiscoveredHomeworkItem[] = [];
+
+    for (let idx = 0; idx < rawEntries.length; idx++) {
+      const { idAttr, rawHref, rawText, titleText } = rawEntries[idx]!;
+      if (!rawText) continue;
+
+      let url = baseUrl;
+      if (rawHref) {
+        try {
+          url = new URL(rawHref, baseUrl).toString();
+        } catch {
+          url = baseUrl;
+        }
+      }
+      if (seen.has(`${url}::${rawText}`)) continue;
+      seen.add(`${url}::${rawText}`);
+
+      const dueMatch = rawText.match(/Due\s+(?:in\s+[^A-Z]+|[\w\s]+?ago)/i);
+      const dueLabel = dueMatch ? dueMatch[0].trim() : undefined;
+
+      const pctMatch = rawText.match(/(\d{1,3}%|\bNot started\b)/i);
+      const progressText = pctMatch ? pctMatch[1] : undefined;
+
+      const lower = rawText.toLowerCase();
+      let statusBadge: DiscoveredHomeworkItem["statusBadge"] = "due";
+      if (/\bcompleted\b|100%/.test(lower)) statusBadge = "completed";
+      else if (/\blate\b/.test(lower)) statusBadge = "late";
+      else if (/\bnew\b/.test(lower)) statusBadge = "new";
+      else if (pctMatch && /\d+%/.test(pctMatch[1] ?? "")) statusBadge = "in_progress";
+
+      const title =
+        titleText ||
+        rawText
+          .replace(/Due\s+(?:in\s+[^A-Z]+|[\w\s]+?ago)/i, "")
+          .replace(/\b(\d{1,3}%|Not started|New|Late|Completed)\b/gi, "")
+          .replace(/\s+/g, " ")
+          .trim();
+
+      items.push({
+        id: idAttr || `hw-${idx + 1}`,
+        platform,
+        title: title || `Homework ${idx + 1}`,
+        ...(dueLabel ? { dueLabel } : {}),
+        ...(progressText ? { progressText } : {}),
+        statusBadge,
+        url
+      });
+    }
+
+    return items;
   }
 
   /**

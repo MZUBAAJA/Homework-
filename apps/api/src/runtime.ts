@@ -1,4 +1,10 @@
-import { loadAppConfig, type AppConfig, type PacingMode, type PlatformId } from "@openstudy/core";
+import {
+  loadAppConfig,
+  type AppConfig,
+  type DiscoveredHomeworkItem,
+  type PacingMode,
+  type PlatformId
+} from "@openstudy/core";
 import { createDatabaseFromEnv, type StudyDatabase } from "@openstudy/db";
 import { HomeworkSolver } from "@openstudy/solver";
 import { FleetClient, KeyPool } from "@openstudy/token-fleet";
@@ -58,6 +64,8 @@ export interface AppRuntime {
   jobQueue: DurableJobStore;
   browserSemaphore: BrowserSemaphore;
   executeWebJob: (job: WebHomeworkJob) => Promise<void>;
+  getPendingHomework: (userId: string) => DiscoveredHomeworkItem[];
+  scanPendingHomework: (userId: string, platform?: PlatformId) => Promise<DiscoveredHomeworkItem[]>;
   startSchedulerLoop: () => NodeJS.Timeout;
   initPersistence: () => Promise<void>;
   persistAll: () => Promise<void>;
@@ -155,6 +163,67 @@ export function createAppRuntime(overrides?: {
 
   const maxBrowsers = Math.max(1, Number(process.env.MAX_CONCURRENT_BROWSERS ?? 2));
   const browserSemaphore = new BrowserSemaphore(maxBrowsers);
+  const discoveredHomework = new Map<string, DiscoveredHomeworkItem[]>();
+
+  const getPendingHomework = (userId: string): DiscoveredHomeworkItem[] =>
+    discoveredHomework.get(userId) ?? [];
+
+  const scanPendingHomework = async (
+    userId: string,
+    platformFilter?: PlatformId
+  ): Promise<DiscoveredHomeworkItem[]> => {
+    const accounts = accountStore
+      .listForUser(userId)
+      .filter((a) => !platformFilter || a.platform === platformFilter);
+    if (accounts.length === 0 && !platformFilter) return getPendingHomework(userId);
+
+    const targets: Array<{ platform: PlatformId; accountId?: string }> =
+      accounts.length > 0
+        ? accounts.map((a) => ({ platform: a.platform, accountId: a.id }))
+        : [{ platform: platformFilter! }];
+
+    const collected: DiscoveredHomeworkItem[] = [];
+
+    await browserSemaphore.run(async () => {
+      for (const target of targets) {
+        const bridge = new PlaywrightPlatformBridge(schoolDiscovery);
+        const savedState = sessionCache.loadSession(userId, target.platform);
+        try {
+          await bridge.launch({
+            headless: process.env.HEADLESS !== "false",
+            storageStateJson: savedState ?? undefined,
+            fastMode: true,
+            useWarmPool: true
+          });
+
+          if (target.accountId) {
+            const creds = accountStore.decryptForWorker(userId, target.accountId);
+            if (creds && creds.emailOrUsername && creds.password) {
+              const loginRes = await bridge.loginWithCredentials({
+                platform: target.platform,
+                schoolName: creds.schoolName,
+                emailOrUsername: creds.emailOrUsername,
+                password: creds.password,
+                loginType: creds.loginType
+              });
+              if (!loginRes.ok) continue;
+              const freshState = await bridge.exportStorageState();
+              if (freshState) sessionCache.saveSession(userId, target.platform, freshState);
+            }
+          }
+
+          const items = await bridge.discoverHomeworkList(target.platform);
+          collected.push(...items);
+        } finally {
+          await bridge.close();
+        }
+      }
+    });
+
+    discoveredHomework.set(userId, collected);
+    await persistAll().catch(() => undefined);
+    return collected;
+  };
 
   const executeWebJob = async (job: WebHomeworkJob) =>
     browserSemaphore.run(async () => {
@@ -326,6 +395,14 @@ export function createAppRuntime(overrides?: {
     const savedPerf = await db.getState<ReturnType<PerformanceStore["exportState"]>>("perfStore");
     if (savedPerf) perfStore.loadState(savedPerf);
 
+    const savedDiscovered = await db.getState<Record<string, DiscoveredHomeworkItem[]>>("discoveredHomework");
+    if (savedDiscovered) {
+      discoveredHomework.clear();
+      for (const [uid, list] of Object.entries(savedDiscovered)) {
+        discoveredHomework.set(uid, list);
+      }
+    }
+
     if (needsMigration) await persistAll();
   };
 
@@ -339,6 +416,7 @@ export function createAppRuntime(overrides?: {
     await db.setState("sessionCache", sessionCache.exportState());
     await db.setState("jobQueue", jobQueue.exportState());
     await db.setState("perfStore", perfStore.exportState());
+    await db.setState("discoveredHomework", Object.fromEntries(discoveredHomework));
   };
 
   return {
@@ -363,6 +441,8 @@ export function createAppRuntime(overrides?: {
     jobQueue,
     browserSemaphore,
     executeWebJob,
+    getPendingHomework,
+    scanPendingHomework,
     startSchedulerLoop,
     initPersistence,
     persistAll

@@ -78,9 +78,91 @@ function setupForms() {
     intervalBox?.classList.toggle("hidden", !showMinutes);
   });
 
-  // 1. Homework URL Form
+  // 1. Live My Homework Scanner + Homework URL Form
   const hwForm = document.getElementById("homework-form");
   const hwStatus = document.getElementById("hw-status");
+  const scanHwBtn = document.getElementById("scan-hw-btn");
+  const pendingHwList = document.getElementById("pending-hw-list");
+
+  function renderPendingHomework(items) {
+    if (!pendingHwList) return;
+    pendingHwList.textContent = "";
+    if (!Array.isArray(items) || items.length === 0) {
+      pendingHwList.textContent = "No pending homework found yet. Click Scan Pending Homework after saving your school login.";
+      return;
+    }
+    for (const item of items) {
+      const card = document.createElement("div");
+      card.className = `hw-card badge-${item.statusBadge || "due"}`;
+
+      const left = document.createElement("div");
+      const meta = document.createElement("div");
+      meta.className = "hw-card-meta";
+      meta.textContent = [item.dueLabel, item.platform].filter(Boolean).join(" • ");
+      const title = document.createElement("strong");
+      title.textContent = item.title;
+      left.append(meta, title);
+
+      const right = document.createElement("div");
+      right.className = "hw-card-right";
+      if (item.progressText) {
+        const prog = document.createElement("span");
+        prog.className = "hw-card-meta";
+        prog.textContent = item.progressText;
+        right.appendChild(prog);
+      }
+      if (item.statusBadge) {
+        const pill = document.createElement("span");
+        pill.className = "hw-pill";
+        pill.textContent = item.statusBadge.toUpperCase();
+        right.appendChild(pill);
+      }
+      const solveBtn = document.createElement("button");
+      solveBtn.type = "button";
+      solveBtn.className = "primary";
+      solveBtn.textContent = "Solve";
+      solveBtn.addEventListener("click", async () => {
+        if (!hwStatus) return;
+        hwStatus.classList.remove("hidden");
+        const { ok, data } = await postJson("/api/homework/submit", {
+          homeworkUrl: item.url,
+          platform: item.platform,
+          pacingMode: String(pacingSelect?.value || "instant"),
+          targetDurationMinutes: Number(document.getElementById("hw-minutes")?.value || 30)
+        });
+        hwStatus.textContent = ok
+          ? `Queued Job ${data.jobId} for "${item.title}" (${data.platform}, ${data.pacingMode})`
+          : `Error: ${data.error || "Failed to queue"}`;
+      });
+      right.appendChild(solveBtn);
+
+      card.append(left, right);
+      pendingHwList.appendChild(card);
+    }
+  }
+
+  async function loadPendingHomework() {
+    const res = await fetch("/api/homework/pending");
+    if (!res.ok) return;
+    const data = await res.json();
+    renderPendingHomework(data.items || []);
+  }
+
+  scanHwBtn?.addEventListener("click", async () => {
+    if (!pendingHwList) return;
+    pendingHwList.textContent = "Scanning school portal for pending homework...";
+    const platformVal = document.getElementById("hw-platform")?.value;
+    const { ok, data } = await postJson("/api/homework/scan", {
+      platform: platformVal && platformVal !== "auto" ? platformVal : undefined
+    });
+    if (ok) {
+      renderPendingHomework(data.items || []);
+    } else {
+      pendingHwList.textContent = `Error: ${data.error || "Sign in and save your school account first."}`;
+    }
+  });
+  void loadPendingHomework();
+
   hwForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!hwStatus) return;

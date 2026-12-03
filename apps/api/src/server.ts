@@ -469,6 +469,26 @@ export function createApiServer(
         }
       }
 
+      if (url.pathname === "/api/homework/pending" && req.method === "GET") {
+        if (!session) return sendJson(res, 401, { error: "Authentication required. Sign in first." });
+        return sendJson(res, 200, { items: runtime.getPendingHomework(session.userId) });
+      }
+
+      if (url.pathname === "/api/homework/scan" && req.method === "POST") {
+        if (!session) return sendJson(res, 401, { error: "Authentication required. Sign in first." });
+        const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;
+        if (!verifyCsrf(cookies.openstudy_csrf, headerCsrf)) return sendJson(res, 403, { error: "Invalid CSRF token." });
+        const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        const rawPlatform = clampStr(body.platform, 40);
+        const platform = rawPlatform && VALID_PLATFORMS.has(rawPlatform) ? (rawPlatform as PlatformId) : undefined;
+        try {
+          const items = await runtime.scanPendingHomework(session.userId, platform);
+          return sendJson(res, 200, { items });
+        } catch (err) {
+          return sendJson(res, 500, { error: err instanceof Error ? err.message : "Failed to scan school portal." });
+        }
+      }
+
       if (url.pathname === "/api/homework/submit" && req.method === "POST") {
         if (!session) return sendJson(res, 401, { error: "Authentication required. Sign in first." });
         const headerCsrf = typeof req.headers["x-csrf-token"] === "string" ? req.headers["x-csrf-token"] : undefined;

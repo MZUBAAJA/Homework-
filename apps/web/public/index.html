@@ -24,10 +24,16 @@
       <div id="session-info" class="output">Checking session...</div>
 
       <section id="tab-homework" class="panel">
-        <h2>Homework Queue (PC &amp; Mobile)</h2>
+        <div class="row" style="justify-content:space-between;align-items:center;">
+          <h2 style="margin:0;">My Homework (School Portal)</h2>
+          <button type="button" id="scan-hw-btn" class="primary">Scan Pending Homework</button>
+        </div>
+        <div id="pending-hw-list" class="hw-list">Sign in and save your school account to scan pending homework.</div>
+
+        <h2 style="margin-top:20px;">Homework Queue (PC &amp; Mobile)</h2>
         <form id="homework-form">
-          <label for="hw-url">Homework URL</label>
-          <input id="hw-url" name="homeworkUrl" type="url" required placeholder="https://www.sparxmaths.uk/..." />
+          <label for="hw-url">Homework URL (optional if scanning saved school account)</label>
+          <input id="hw-url" name="homeworkUrl" type="url" placeholder="https://www.sparxmaths.uk/..." />
 
           <label for="hw-platform">Platform</label>
           <select id="hw-platform" name="platform">

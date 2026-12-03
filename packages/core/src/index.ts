@@ -95,6 +95,16 @@ export interface SchoolMatch {
   source: "cache" | "sparx_directory" | "web_search" | "user_input";
 }
 
+export interface DiscoveredHomeworkItem {
+  id: string;
+  platform: PlatformId;
+  title: string;
+  dueLabel?: string;
+  progressText?: string;
+  statusBadge?: "new" | "late" | "in_progress" | "completed" | "due";
+  url: string;
+}
+
 export interface HomeworkAttemptRecord {
   id: string;
   userId: string;

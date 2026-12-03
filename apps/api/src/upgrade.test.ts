@@ -149,7 +149,13 @@ describe("Upgrade API Endpoints (School Search, Secured Flashcards, Overlap Prot
       expect(topicCardJson.cards[0]?.source).toBe("new_topic");
       expect(topicCardJson.cards[0]?.topic).not.toContain("<script>");
 
-      // 5) Homework submit without URL + overlap 409 protection
+      // 5) Pending homework list endpoint
+      const pendingRes = await fetch(`${baseUrl}/api/homework/pending`, { headers });
+      expect(pendingRes.status).toBe(200);
+      const pendingJson = (await pendingRes.json()) as { items: unknown[] };
+      expect(Array.isArray(pendingJson.items)).toBe(true);
+
+      // 6) Homework submit without URL + overlap 409 protection
       const sub1 = await fetch(`${baseUrl}/api/homework/submit`, {
         method: "POST",
         headers,
