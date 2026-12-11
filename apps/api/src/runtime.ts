@@ -267,7 +267,12 @@ export function createAppRuntime(overrides?: {
         // If user didn't supply a direct task URL, discover active homework from platform dashboard
         if (!targetUrl || targetUrl === PLATFORM_BRIDGE_CONFIGS[resolvedPlatform].loginUrl) {
           const discovered = await bridge.discoverActiveHomeworkUrl(resolvedPlatform);
-          if (discovered) targetUrl = discovered;
+          if (!discovered) {
+            throw new Error(
+              `No incomplete homework tasks found on ${resolvedPlatform} (session may have expired or all tasks are complete).`
+            );
+          }
+          targetUrl = discovered;
         }
 
         await bridge.navigate(targetUrl);

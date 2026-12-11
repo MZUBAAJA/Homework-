@@ -113,4 +113,72 @@ describe("URL Homework Worker", () => {
     mgr.markExecuted(rule.id, thurs0800);
     expect(mgr.getDueRules(thurs0800 + 10_000).length).toBe(0);
   });
+
+  it("rejects empty question lists instead of insta-completing with 0 tasks done", async () => {
+    const pool = new KeyPool();
+    const solver = new HomeworkSolver(new FleetClient(pool));
+    await expect(
+      runUrlHomeworkJob(
+        {
+          jobId: "job-empty",
+          homeworkUrl: "https://www.sparxmaths.uk/student/",
+          platform: "maths",
+          pacingMode: "instant",
+          targetDurationMinutes: 0,
+          questions: []
+        },
+        {
+          solver,
+          browser: {
+            navigate: async () => undefined,
+            submitAnswer: async () => undefined
+          }
+        }
+      )
+    ).rejects.toThrow("No active questions found");
+  });
+
+  it("advances dynamically across single-question Sparx views via advanceToNextQuestion", async () => {
+    const pool = new KeyPool();
+    pool.addKey("groq", "gsk-test");
+    const fleet = new FleetClient(pool, {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ choices: [{ message: { content: "12" } }] }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+    });
+    const solver = new HomeworkSolver(fleet);
+    const submitted: string[] = [];
+    let step = 0;
+
+    const result = await runUrlHomeworkJob(
+      {
+        jobId: "job-dyn",
+        homeworkUrl: "https://www.sparxmaths.uk/student/package/1",
+        platform: "maths",
+        pacingMode: "instant",
+        targetDurationMinutes: 0,
+        questions: [{ id: "q1", prompt: "What is 6 + 6?" }]
+      },
+      {
+        solver,
+        browser: {
+          navigate: async () => undefined,
+          submitAnswer: async (qId) => {
+            submitted.push(qId);
+            return { questionId: qId, submitted: true, verifiedCorrect: true };
+          },
+          advanceToNextQuestion: async () => {
+            step++;
+            return step === 1 ? [{ id: "q2", prompt: "What is 7 + 5?" }] : [];
+          }
+        }
+      }
+    );
+
+    expect(submitted).toEqual(["q1", "q2"]);
+    expect(result.solvedCount).toBe(2);
+    expect(result.verifiedCount).toBe(2);
+  });
 });

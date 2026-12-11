@@ -157,6 +157,7 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
   async navigate(url: string): Promise<void> {
     const page = this.requirePage();
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
   }
 
   /**
@@ -192,6 +193,7 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
 
   /**
    * Finds the first incomplete homework task URL from the student's dashboard/homework list.
+   * Drills down up to 3 hops (e.g. Sparx dashboard -> package -> incomplete task/question).
    */
   async discoverActiveHomeworkUrl(platform: PlatformId): Promise<string | null> {
     const page = this.requirePage();
@@ -199,18 +201,36 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
     this.activeConfig = cfg;
     if (cfg.homeworkListUrl && !page.url().startsWith(cfg.homeworkListUrl)) {
       await page.goto(cfg.homeworkListUrl, { waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => undefined);
+      await page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
     }
     if (!cfg.homeworkTaskLinkSelector) return page.url();
-    const taskLink = page.locator(cfg.homeworkTaskLinkSelector).first();
-    if ((await taskLink.count()) === 0) return null;
-    const href = await taskLink.getAttribute("href").catch(() => null);
-    if (href) {
-      return new URL(href, page.url()).toString();
+
+    for (let hop = 0; hop < 3; hop++) {
+      // Stop if interactive question controls are already present on this view
+      const interactiveCount = await page
+        .locator(`${cfg.answerInputSelector}, ${cfg.optionButtonSelector ?? '[role="radio"]'}`)
+        .count()
+        .catch(() => 0);
+      if (interactiveCount > 0 && hop > 0) return page.url();
+
+      await page.locator(cfg.homeworkTaskLinkSelector).first().waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
+      const taskLink = page.locator(cfg.homeworkTaskLinkSelector).first();
+      if ((await taskLink.count()) === 0) {
+        return hop === 0 ? null : page.url();
+      }
+      const href = await taskLink.getAttribute("href").catch(() => null);
+      if (href) {
+        const nextUrl = new URL(href, page.url()).toString();
+        await page.goto(nextUrl, { waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => undefined);
+        await page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
+      } else {
+        await Promise.all([
+          page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 5_000 }).catch(() => undefined),
+          taskLink.click()
+        ]);
+        await page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
+      }
     }
-    await Promise.all([
-      page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 5_000 }).catch(() => undefined),
-      taskLink.click()
-    ]);
     return page.url();
   }
 
@@ -513,18 +533,29 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
     const page = this.requirePage();
     const selector = this.activeConfig.questionContainerSelector;
     const bookworkSelector = this.activeConfig.bookworkCodeSelector;
+    const inputSel = this.activeConfig.answerInputSelector;
+    const optionSel = this.activeConfig.optionButtonSelector ?? '[role="radio"], .option-button';
+
+    await page.locator(selector).first().waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
 
     const extracted = await page.evaluate(
-      ({ sel, bwSel }) => {
+      ({ sel, bwSel, iSel, oSel }) => {
         const bwCode = bwSel ? document.querySelector(bwSel)?.textContent?.trim() : undefined;
         const nodes = Array.from(document.querySelectorAll(sel));
         return nodes
           .map((el, idx) => {
+            const hasExplicitQuestionAttr =
+              el.hasAttribute("data-question") ||
+              el.hasAttribute("data-question-id") ||
+              el.getAttribute("data-testid") === "question-container";
+            const hasInteractive = Boolean(el.querySelector(iSel) || el.querySelector(oSel));
+            if (!hasExplicitQuestionAttr && !hasInteractive) return null;
+
             const id = el.getAttribute("data-question-id") || el.id || `q-${idx + 1}`;
             const promptEl = el.querySelector("[data-prompt], .prompt, p, label, h2, h3");
             const prompt = (promptEl?.textContent || el.textContent || "").trim();
             const optionNodes = Array.from(
-              el.querySelectorAll('input[type="radio"] + label, [role="radio"], .option, [data-testid="choice-button"]')
+              el.querySelectorAll('input[type="radio"] + label, [role="radio"], .option, [data-testid="choice-button"], button[data-option]')
             );
             const options = optionNodes
               .map((o) => (o.textContent || "").trim())
@@ -536,9 +567,9 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
               ...(bwCode ? { bookworkCode: bwCode } : {})
             };
           })
-          .filter((q) => q.prompt.length > 0);
+          .filter((q): q is NonNullable<typeof q> => Boolean(q && q.prompt.length > 0));
       },
-      { sel: selector, bwSel: bookworkSelector }
+      { sel: selector, bwSel: bookworkSelector, iSel: inputSel, oSel: optionSel }
     );
 
     for (const q of extracted) {
@@ -547,6 +578,23 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
       }
     }
     return extracted;
+  }
+
+  async advanceToNextQuestion(): Promise<UrlHomeworkQuestion[]> {
+    const page = this.requirePage();
+    const nextBtn = page
+      .locator(
+        'button[data-testid="next-question"], button:has-text("Next question"):not(:disabled), button:has-text("Next task"):not(:disabled), button:has-text("Next"):not(:disabled), button:has-text("Continue"):not(:disabled)'
+      )
+      .first();
+    if ((await nextBtn.count().catch(() => 0)) === 0 || !(await nextBtn.isVisible().catch(() => false))) {
+      return [];
+    }
+    await Promise.all([
+      page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined),
+      nextBtn.click().catch(() => undefined)
+    ]);
+    return this.extractQuestions();
   }
 
   async submitAnswer(

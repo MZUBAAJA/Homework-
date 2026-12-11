@@ -39,6 +39,7 @@ export interface SubmissionVerificationResult {
 export interface BrowserPagePort {
   navigate(url: string): Promise<void>;
   submitAnswer(questionId: string, answer: string): Promise<SubmissionVerificationResult | void>;
+  advanceToNextQuestion?(): Promise<UrlHomeworkQuestion[]>;
   advanceSimulatedTime?(ms: number): Promise<void>;
 }
 
@@ -129,11 +130,6 @@ export async function runUrlHomeworkJob(
 }> {
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const startIdx = Math.max(0, task.startFromQuestionIndex ?? 0);
-  const schedule = computePacingSchedule(
-    Math.max(1, task.questions.length - startIdx),
-    task.pacingMode,
-    task.targetDurationMinutes
-  );
 
   await deps.onProgress?.({
     jobId: task.jobId,
@@ -142,9 +138,23 @@ export async function runUrlHomeworkJob(
   });
   await deps.browser.navigate(task.homeworkUrl);
 
+  if (task.questions.length === 0 || startIdx >= task.questions.length) {
+    throw new Error(
+      `No active questions found on ${task.platform} (${task.homeworkUrl}). Check that your student login/bookmarklet session is active and an incomplete task is available.`
+    );
+  }
+
+  const schedule = computePacingSchedule(
+    Math.max(1, task.questions.length - startIdx),
+    task.pacingMode,
+    task.targetDurationMinutes
+  );
+
   const pendingCorrections: Array<{ id: string; correctedAnswer: string }> = [];
   let verifiedCount = 0;
+  let solvedCount = 0;
   const failedQuestionIds: string[] = [];
+  const seenPrompts = new Set<string>(task.questions.map((q) => `${q.id}::${q.prompt}`));
 
   for (let i = startIdx; i < task.questions.length; i++) {
     const q = task.questions[i]!;
@@ -159,6 +169,7 @@ export async function runUrlHomeworkJob(
       const minorDraft = `${solved.answer} `;
       await deps.browser.submitAnswer(q.id, minorDraft);
       pendingCorrections.push({ id: q.id, correctedAnswer: solved.answer });
+      solvedCount++;
       await deps.onProgress?.({
         jobId: task.jobId,
         stage: "mistake_planted",
@@ -169,6 +180,7 @@ export async function runUrlHomeworkJob(
       const verified = res ? res.verifiedCorrect : undefined;
       if (verified === true) verifiedCount++;
       if (verified === false) failedQuestionIds.push(q.id);
+      solvedCount++;
       await deps.onCheckpoint?.(i + 1, q.id, verified);
       await deps.onProgress?.({
         jobId: task.jobId,
@@ -184,6 +196,18 @@ export async function runUrlHomeworkJob(
     if (schedule.perQuestionDelayMs > 0) {
       const jitterFactor = 0.75 + Math.random() * 0.5;
       await sleep(Math.round(schedule.perQuestionDelayMs * jitterFactor));
+    }
+
+    // For single-question-per-view SPAs (e.g. Sparx), advance to the next question dynamically
+    if (i === task.questions.length - 1 && task.questions.length < 50 && deps.browser.advanceToNextQuestion) {
+      const nextQs = await deps.browser.advanceToNextQuestion().catch(() => []);
+      for (const nq of nextQs) {
+        const key = `${nq.id}::${nq.prompt}`;
+        if (!seenPrompts.has(key)) {
+          seenPrompts.add(key);
+          task.questions.push(nq);
+        }
+      }
     }
   }
 
@@ -205,11 +229,11 @@ export async function runUrlHomeworkJob(
   await deps.onProgress?.({
     jobId: task.jobId,
     stage: "completed",
-    detail: `Finished all ${task.questions.length} questions on ${task.platform}.`
+    detail: `Finished ${solvedCount} question(s) on ${task.platform}.`
   });
 
   return {
-    solvedCount: task.questions.length - startIdx,
+    solvedCount,
     correctedCount: pendingCorrections.length,
     verifiedCount,
     failedQuestionIds

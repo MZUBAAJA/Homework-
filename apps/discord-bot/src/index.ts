@@ -127,10 +127,20 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
           }
         }
 
-        const targetUrl = job.homeworkUrl ?? PLATFORM_BRIDGE_CONFIGS[job.platform].loginUrl;
+        let targetUrl = job.homeworkUrl ?? PLATFORM_BRIDGE_CONFIGS[job.platform].loginUrl;
+        if (!job.homeworkUrl || targetUrl === PLATFORM_BRIDGE_CONFIGS[job.platform].loginUrl) {
+          await bridge.navigate(targetUrl);
+          const discovered = await bridge.discoverActiveHomeworkUrl(job.platform);
+          if (!discovered) {
+            throw new Error(
+              `No incomplete homework tasks found on ${job.platform}. Check that your session/login is valid and a task is available.`
+            );
+          }
+          targetUrl = discovered;
+        }
         await bridge.navigate(targetUrl);
         const questions = await bridge.extractQuestions();
-        await runUrlHomeworkJob(
+        const result = await runUrlHomeworkJob(
           {
             jobId: job.jobId,
             homeworkUrl: targetUrl,
@@ -155,8 +165,8 @@ export function startDiscordBot(token: string, deps: DiscordBotDeps = {}): Clien
           subject: job.platform,
           topic: `${job.platform} homework`,
           questionPrompt: questions[0]?.prompt ?? "Completed session",
-          correctOnFirstTry: true,
-          neededCorrection: job.pacingMode === "interval",
+          correctOnFirstTry: result.failedQuestionIds.length === 0,
+          neededCorrection: job.pacingMode === "interval" || result.failedQuestionIds.length > 0,
           timestamp: Date.now()
         });
       } finally {
