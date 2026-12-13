@@ -156,8 +156,18 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
 
   async navigate(url: string): Promise<void> {
     const page = this.requirePage();
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
+    let lastError: unknown = null;
+    for (const waitUntil of ["domcontentloaded", "load"] as const) {
+      try {
+        await page.goto(url, { waitUntil, timeout: 60_000 });
+        await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 1500));
+        return;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError ?? new Error(`Navigation to ${url} failed`);
   }
 
   /**
@@ -385,7 +395,19 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
       }
     }
 
-    await page.goto(resolvedLoginUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    let loginGotoError: unknown = null;
+    for (const waitUntil of ["domcontentloaded", "load"] as const) {
+      try {
+        await page.goto(resolvedLoginUrl, { waitUntil, timeout: 60_000 });
+        await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 1500));
+        loginGotoError = null;
+        break;
+      } catch (err) {
+        loginGotoError = err;
+      }
+    }
+    if (loginGotoError) throw loginGotoError;
 
     // Fast path: if restored storageState is already authenticated, skip login form completely
     if (await this.isLoggedIn(creds.platform)) {
@@ -535,14 +557,26 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
     const bookworkSelector = this.activeConfig.bookworkCodeSelector;
     const inputSel = this.activeConfig.answerInputSelector;
     const optionSel = this.activeConfig.optionButtonSelector ?? '[role="radio"], .option-button';
+    const fallbackSelector =
+      'form, section, main, [class*="question" i], [class*="task" i], [class*="exercise" i], .question, .task, .exercise';
 
-    await page.locator(selector).first().waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
+    // Sparx and other SPAs hydrate question content asynchronously after navigation.
+    // Retry waiting for question containers so we don't extract before the DOM is ready.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const count = await page.locator(selector).count().catch(() => 0);
+      if (count > 0) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
 
     const extracted = await page.evaluate(
-      ({ sel, bwSel, iSel, oSel }) => {
+      ({ sel, bwSel, iSel, oSel, fallback }) => {
         const bwCode = bwSel ? document.querySelector(bwSel)?.textContent?.trim() : undefined;
-        const nodes = Array.from(document.querySelectorAll(sel));
-        return nodes
+        const primaryNodes = Array.from(document.querySelectorAll(sel));
+        const fallbackNodes = Array.from(document.querySelectorAll(fallback)).filter(
+          (el) => !primaryNodes.includes(el) && Boolean(el.querySelector(iSel) || el.querySelector(oSel))
+        );
+        const allNodes = [...primaryNodes, ...fallbackNodes];
+        return allNodes
           .map((el, idx) => {
             const hasExplicitQuestionAttr =
               el.hasAttribute("data-question") ||
@@ -569,7 +603,7 @@ export class PlaywrightPlatformBridge implements BrowserPagePort {
           })
           .filter((q): q is NonNullable<typeof q> => Boolean(q && q.prompt.length > 0));
       },
-      { sel: selector, bwSel: bookworkSelector, iSel: inputSel, oSel: optionSel }
+      { sel: selector, bwSel: bookworkSelector, iSel: inputSel, oSel: optionSel, fallback: fallbackSelector }
     );
 
     for (const q of extracted) {
